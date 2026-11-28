@@ -1,4 +1,4 @@
-﻿// Hallow Notes tests. Strict rules: everything written lives in a generated temp folder (%TEMP%\HallowNotesTest<pid>) that is
+// Hallow Notes tests. Strict rules: everything written lives in a generated temp folder (%TEMP%\HallowNotesTest<pid>) that is
 // HALLOW_NOTES_TESTDIR, so the app's own writes (settings, session, backups, status.json, saves) refuse any path outside it. The
 // clipboard is a FAKE one. No window is shown, no registry key is written, no installed Hallow app is started, nothing is downloaded.
 // The test folder is removed file by file at the end (never a recursive delete).
@@ -14,6 +14,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace HallowNotes.Tests
@@ -844,7 +845,23 @@ namespace HallowNotes.Tests
             w.Ed1.View.SetCaret(sd.Text.Length); w.Ed2.View.SetCaret(0); w.Ed2.View.TypeText(">");
             Eq(w.Ed1.View.Caret, sd.Text.Length, "the other pane's caret follows the text");
             w.SetSplit(false);
+            // v1.1 look: top menus that don't fit fold into "More"; tabs show close on the open one only (until hovered)
+            Func<double, List<string>> at = width =>
+            {
+                var c = w.Content as UIElement; w.Content = null;
+                var host = new Border { Child = c, Width = width, Height = 500 };
+                host.Measure(new Size(width, 500)); host.Arrange(new Rect(0, 0, width, 500)); host.UpdateLayout();
+                var folded = w.FoldedMenus; host.Child = null; w.Content = c; return folded;
+            };
+            Eq(at(1280).Count, 0, "a wide window shows every menu");
+            var narrow = at(560);
+            Ok(narrow.Count > 0 && narrow.Contains("Help") && !narrow.Contains("File"), "a narrow window folds the last menus (" + string.Join(", ", narrow) + ")");
+            var more = w.MoreItems().Where(x => x != null).Select(x => ((string)x.Header).Replace("_", "")).ToList();
+            Ok(narrow.All(more.Contains) && more.Contains("Split view") && more.Contains("Word wrap"), "More holds the folded menus and the handy switches");
+            Ok(w.Tabs.Count > 1 && w.Active.Close.Visibility == Visibility.Visible && w.Tabs.Where(x => x != w.Active).All(x => x.Close.Visibility == Visibility.Hidden), "only the open tab shows its close button");
+            Ok(w.Tabs.Where(x => x != w.Active).All(x => x.Under.Background == Brushes.Transparent), "only the open tab is underlined");
             w.Quit();
+            Ok(Accent.Themed("<x C=\"#1E1927\"/>").Contains("#1E1927") && Look.Swap("#1E1927 #CFC8DC", Pal.Map) == Look.LBg + " #3D3649", "the chrome and ghost colours have light twins");
         }
 
         // ================================================================ pipe and status.json

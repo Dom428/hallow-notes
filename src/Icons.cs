@@ -19,7 +19,7 @@ namespace HallowNotes
         static readonly Dictionary<string, string> Labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
             { "Cancel", "xmark" }, { "x", "xmark" }, { "Close", "xmark" }, { "OK", "check" }, { "Settings", "gear" }, { "New tab", "plus" }, { "+", "plus" },
             { "Check for updates", "arrows-rotate" }, { "Updating...", "spinner" }, { "Crash reports", "folder-open" }, { "Copy", "copy" }, { "Stop", "xmark" },
-            { "Clear recent", "clock-rotate-left" }, { "Previous", "chevron-left" }, { "Next", "chevron-right" }, { "Count", "list-check" }, { "Replace", "pen" },
+            { "Clear recent", "clock-rotate-left" }, { "Previous", "arrow-up" }, { "Next", "arrow-down" }, { "Find", "magnifying-glass" }, { "More", "ellipsis" }, { "Count", "list-check" }, { "Replace", "pen" },
             { "Replace all", "check-double" }, { "Find all", "magnifying-glass" }, { "Reload", "arrows-rotate" }, { "Keep mine", "check" }, { "Keep it open", "check" },
             { "Open", "folder-open" }, { "Save", "floppy-disk" }, { "All tabs", "chevron-down" },
         };

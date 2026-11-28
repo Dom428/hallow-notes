@@ -51,6 +51,12 @@ namespace HallowNotes
                     w.ShowInfo("arrows-rotate", "notes.md changed on disk. Reload it?", new KeyValuePair<string, Action>("Reload", null), new KeyValuePair<string, Action>("Keep mine", null));
                     Save(w, Path.Combine(dir, "split-" + tag + ".png"), wide, h);
                 }
+                // v1.1: the narrowest window (menus fold into "More"), with find / replace open; go to line
+                var nw = Seeded(false);
+                nw.ShowFind("replace"); nw.SetFindOptions("lantern", false, true, false); nw.SetReplace("Lamp");
+                Save(nw, Path.Combine(dir, "narrow-" + look + "-560.png"), 560, 520);
+                nw = Seeded(false); nw.ShowGoTo();
+                Save(nw, Path.Combine(dir, "goto-" + look + "-900.png"), 900, 620);
                 // settings
                 var sw0 = Seeded(false);
                 foreach (var page in new[] { "general", "editor", "session", "assoc", "about" })
@@ -58,6 +64,8 @@ namespace HallowNotes
                     var s = new SettingsWindow(sw0); s.Go(page);
                     Save(s, Path.Combine(dir, "settings-" + page + "-" + look + ".png"), 820, 620);
                 }
+                var sn = new SettingsWindow(sw0); sn.Go("editor");
+                Save(sn, Path.Combine(dir, "settings-editor-" + look + "-640.png"), 640, 480);
             }
             // one per language (dark)
             Look.IsLight = false; Program.LoadTheme(app);

@@ -21,7 +21,7 @@ namespace HallowNotes
     public class Tab
     {
         public Document Doc; public ViewState S1, S2; public DiffView Diff;
-        public Border Header; public TextBlock Title; public FrameworkElement Dot; public Button Close;
+        public Border Header, Dot, Under; public TextBlock Title; public Button Close;
         public bool AskedAboutDisk;
         public string Name { get { return Diff != null ? "Compare: " + Path.GetFileName(Diff.LeftName) + " / " + Path.GetFileName(Diff.RightName) : Doc.Name; } }
     }
@@ -74,31 +74,42 @@ namespace HallowNotes
             Closing += OnClosing;
         }
 
-        static Button StatusBtn() { var b = new Button { Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(2, 0, 0, 0), FontSize = 11.5, MinHeight = 0 }; b.SetResourceReference(StyleProperty, "Flat"); b.Focusable = false; return b; }
+        static Button StatusBtn() { var b = new Button { Margin = new Thickness(2, 0, 0, 0), MinHeight = 0 }; b.SetResourceReference(StyleProperty, "Quiet"); b.Focusable = false; return b; }
         static void Res(FrameworkElement e, DependencyProperty p, string key) { e.SetResourceReference(p, key); }
 
         // ================================================================ layout
+        // v1.1 (the Hallow Hub look): one calm chrome surface for the menu and the tabs, no lines between the parts, text tabs
+        // with the accent underline, three quiet buttons on the right (find, more, settings); menus that don't fit fold into "More"
+        Border topBar; Button moreBtn;
         void Build()
         {
             var root = new DockPanel { LastChildFill = true };
-            // menu bar
+            // top bar: the menu, and find / more / settings
             menu = BuildMenu();
-            var menuBar = new Border { Padding = new Thickness(4, 2, 4, 2), Child = menu };
-            Res(menuBar, Border.BackgroundProperty, "Panel");
-            DockPanel.SetDock(menuBar, Dock.Top); root.Children.Add(menuBar);
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var findBtn = Ui.Ghost("Find", "Find (Ctrl+F)", () => ShowFind("find"), true);
+            moreBtn = Ui.Ghost("More", "More", null, true);
+            moreBtn.Click += (o, e) => PopMenuBelow(moreBtn, MoreItems());
+            var setBtn = Ui.Ghost("Settings", "Settings", () => OpenSettings(null), true);
+            foreach (var b in new[] { findBtn, moreBtn, setBtn }) { b.Margin = new Thickness(2, 0, 0, 0); right.Children.Add(b); }
+            var top = new DockPanel();
+            DockPanel.SetDock(right, Dock.Right); top.Children.Add(right); top.Children.Add(menu);
+            topBar = new Border { Padding = new Thickness(6, 4, 8, 0), Child = top };
+            Res(topBar, Border.BackgroundProperty, "Chrome");
+            menu.SizeChanged += (o, e) => FitMenu();
+            DockPanel.SetDock(topBar, Dock.Top); root.Children.Add(topBar);
             // tabs
             tabScroll.Content = tabStrip;
             tabScroll.PreviewMouseWheel += (o, e) => { tabScroll.ScrollToHorizontalOffset(tabScroll.HorizontalOffset - e.Delta); e.Handled = true; };
-            var newBtn = Ui.IconBtn("+", "New tab (Ctrl+N)", () => NewTab()); newBtn.SetResourceReference(StyleProperty, "Flat"); newBtn.Tag = "icon"; newBtn.Content = "New tab"; newBtn.Margin = new Thickness(4, 3, 4, 3);
+            var newBtn = Ui.Ghost("New tab", "New tab (Ctrl+N)", () => NewTab(), true); newBtn.Margin = new Thickness(2, 0, 0, 2); newBtn.VerticalAlignment = VerticalAlignment.Center;
             // every tab in a list (when there are more than fit)
-            var listBtn = new Button { Content = "All tabs", Tag = "icon", ToolTip = "All tabs", Margin = new Thickness(2, 3, 0, 3), Padding = new Thickness(8, 6, 8, 6) };
-            listBtn.SetResourceReference(StyleProperty, "Flat");
+            var listBtn = Ui.Ghost("All tabs", "All tabs", null, true); listBtn.Margin = new Thickness(4, 0, 0, 2); listBtn.VerticalAlignment = VerticalAlignment.Center;
             listBtn.Click += (o, e) => PopMenuBelow(listBtn, Tabs.Select(t => { var tt = t; return Item((t.Doc != null && t.Doc.IsDirty && t.Diff == null ? "● " : "") + t.Name, () => Activate(tt), t == Active); }).ToArray());
             var tabRow = new DockPanel();
             DockPanel.SetDock(newBtn, Dock.Right); tabRow.Children.Add(newBtn);
             DockPanel.SetDock(listBtn, Dock.Right); tabRow.Children.Add(listBtn); tabRow.Children.Add(tabScroll);
-            var tabBar = new Border { Child = tabRow, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(4, 4, 0, 0) };
-            Res(tabBar, Border.BackgroundProperty, "Panel"); Res(tabBar, Border.BorderBrushProperty, "Line");
+            var tabBar = new Border { Child = tabRow, Padding = new Thickness(8, 2, 8, 0) };
+            Res(tabBar, Border.BackgroundProperty, "Chrome");
             DockPanel.SetDock(tabBar, Dock.Top); root.Children.Add(tabBar);
             // status bar
             var status = BuildStatus(); DockPanel.SetDock(status, Dock.Bottom); root.Children.Add(status);
@@ -106,13 +117,13 @@ namespace HallowNotes
             var results = BuildResults(); DockPanel.SetDock(results, Dock.Bottom); root.Children.Add(results);
             var find = BuildFind(); DockPanel.SetDock(find, Dock.Bottom); root.Children.Add(find);
             // info bar
-            var ig = new DockPanel { Margin = new Thickness(12, 7, 8, 7) };
-            infoIcon = Icons.Make("circle-info", 15, Accent.Brush); infoIcon.Margin = new Thickness(0, 0, 10, 0); infoIcon.VerticalAlignment = VerticalAlignment.Center;
+            var ig = new DockPanel { Margin = new Thickness(16, 6, 10, 6) };
+            infoIcon = Icons.Make("circle-info", 14, Accent.Brush); infoIcon.Margin = new Thickness(0, 0, 10, 0); infoIcon.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(infoIcon, Dock.Left); ig.Children.Add(infoIcon);
             DockPanel.SetDock(infoButtons, Dock.Right); ig.Children.Add(infoButtons);
             ig.Children.Add(infoText);
-            infoBar.Child = ig; infoBar.BorderThickness = new Thickness(0, 0, 0, 1);
-            Res(infoBar, Border.BackgroundProperty, "PanelHi"); Res(infoBar, Border.BorderBrushProperty, "Line"); Res(infoText, TextBlock.ForegroundProperty, "Text");
+            infoBar.Child = ig;
+            Res(infoBar, Border.BackgroundProperty, "PanelHi"); Res(infoText, TextBlock.ForegroundProperty, "Text");
             DockPanel.SetDock(infoBar, Dock.Top); root.Children.Add(infoBar);
             // editors
             editorArea.ColumnDefinitions.Add(new ColumnDefinition());
@@ -129,11 +140,11 @@ namespace HallowNotes
 
         Border BuildStatus()
         {
-            var dp = new DockPanel { Margin = new Thickness(8, 2, 6, 2) };
+            var dp = new DockPanel { Margin = new Thickness(10, 2, 8, 2), MinHeight = 24 };
             var right = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var b in new[] { stMode, stZoom, stIndent, stEol, stEnc, stLang }) right.Children.Insert(0, b);
             DockPanel.SetDock(right, Dock.Right); dp.Children.Add(right);
-            stPos.VerticalAlignment = VerticalAlignment.Center; stPos.FontSize = 11.5; stPos.Margin = new Thickness(4, 0, 16, 0); Res(stPos, TextBlock.ForegroundProperty, "Text");
+            stPos.VerticalAlignment = VerticalAlignment.Center; stPos.FontSize = 11.5; stPos.Margin = new Thickness(6, 0, 16, 0); Res(stPos, TextBlock.ForegroundProperty, "Muted");
             stMsg.VerticalAlignment = VerticalAlignment.Center; stMsg.FontSize = 11.5; stMsg.TextTrimming = TextTrimming.CharacterEllipsis; Res(stMsg, TextBlock.ForegroundProperty, "Muted");
             DockPanel.SetDock(stPos, Dock.Left); dp.Children.Add(stPos); dp.Children.Add(stMsg);
             stLang.Click += (o, e) => PopMenu(stLang, Languages.All.Select(l => Item(l.Name, () => SetLanguage(l), Active != null && Active.Doc.Lang == l)).ToArray());
@@ -142,8 +153,8 @@ namespace HallowNotes
             stEol.Click += (o, e) => PopMenu(stEol, Item("Convert to Windows (CRLF)", () => ConvertEol(Eol.CRLF), Active != null && Active.Doc.Eol == Eol.CRLF), Item("Convert to Unix (LF)", () => ConvertEol(Eol.LF), Active != null && Active.Doc.Eol == Eol.LF), Item("Convert to old Mac (CR)", () => ConvertEol(Eol.CR), Active != null && Active.Doc.Eol == Eol.CR));
             stZoom.Click += (o, e) => SetZoom(1.0);
             stMode.Click += (o, e) => { var v = ActiveView; v.Overwrite = !v.Overwrite; UpdateStatus(); };
-            var b2 = new Border { Child = dp, BorderThickness = new Thickness(0, 1, 0, 0) };
-            Res(b2, Border.BackgroundProperty, "Panel"); Res(b2, Border.BorderBrushProperty, "Line");
+            var b2 = new Border { Child = dp };
+            Res(b2, Border.BackgroundProperty, "Chrome");
             return b2;
         }
         void PopMenuBelow(FrameworkElement at, params MenuItem[] items) { PopMenu(at, PlacementMode.Bottom, items); }
@@ -232,22 +243,30 @@ namespace HallowNotes
         }
         void MakeHeader(Tab t)
         {
-            var sp = new StackPanel { Orientation = Orientation.Horizontal };
-            var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-            dot.SetResourceReference(Border.BackgroundProperty, "AccentText");
-            var ic = Icons.Make(t.Diff != null ? "arrow-right-arrow-left" : "file-lines", 12, null); ic.Margin = new Thickness(0, 0, 8, 0); ic.VerticalAlignment = VerticalAlignment.Center;
-            ((System.Windows.Shapes.Path)ic).SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Muted");
+            // v1.1: a text tab - the name, a dot while unsaved, the close button on the open tab and under the mouse, the accent underline
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 6, 0) };
+            var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            if (t.Diff != null)
+            {
+                var ic = Icons.Make("arrow-right-arrow-left", 12, null); ic.Margin = new Thickness(0, 0, 8, 0); ic.VerticalAlignment = VerticalAlignment.Center;
+                ((System.Windows.Shapes.Path)ic).SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Muted");
+                sp.Children.Add(ic);
+            }
             var title = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12.5, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis };
-            var close = new Button { Content = "x", Tag = "icon", Padding = new Thickness(4), Margin = new Thickness(8, 0, 0, 0), Width = 20, Height = 20, ToolTip = "Close (Ctrl+W)", Focusable = false };
-            close.SetResourceReference(StyleProperty, "Flat"); close.Padding = new Thickness(5);
+            var close = new Button { Content = "x", Tag = "icon", Margin = new Thickness(6, 0, 0, 0), Width = 22, Height = 22, Padding = new Thickness(6), ToolTip = "Close (Ctrl+W)", Focusable = false };
+            close.SetResourceReference(StyleProperty, "Ghost");
             close.Click += (o, e) => { CloseTab(t, true); e.Handled = true; };
-            sp.Children.Add(dot); sp.Children.Add(ic); sp.Children.Add(title); sp.Children.Add(close);
-            var b = new Border { Child = sp, Padding = new Thickness(10, 5, 4, 5), Margin = new Thickness(0, 0, 2, 0), CornerRadius = new CornerRadius(8, 8, 0, 0), BorderThickness = new Thickness(0, 2, 0, 0), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            sp.Children.Insert(0, dot); sp.Children.Add(title); sp.Children.Add(close);
+            var under = new Border { Height = 2, CornerRadius = new CornerRadius(1), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10, 0, 10, 0), Background = Brushes.Transparent };
+            var g = new Grid(); g.Children.Add(sp); g.Children.Add(under);
+            var b = new Border { Child = g, Height = 34, Margin = new Thickness(0, 0, 2, 0), CornerRadius = new CornerRadius(6, 6, 0, 0), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             b.MouseLeftButtonDown += (o, e) => { Activate(t); e.Handled = true; };
             b.MouseUp += (o, e) => { if (e.ChangedButton == MouseButton.Middle) { CloseTab(t, true); e.Handled = true; } };
+            b.MouseEnter += (o, e) => UpdateHeader(t);
+            b.MouseLeave += (o, e) => UpdateHeader(t);
             b.ContextMenu = new ContextMenu();
             b.ContextMenuOpening += (o, e) => TabMenu(t, b.ContextMenu);
-            t.Header = b; t.Title = title; t.Dot = dot; t.Close = close;
+            t.Header = b; t.Title = title; t.Dot = dot; t.Close = close; t.Under = under;
             UpdateHeader(t);
         }
         void TabMenu(Tab t, ContextMenu cm)
@@ -272,8 +291,14 @@ namespace HallowNotes
             t.Title.Text = t.Name;
             t.Header.ToolTip = t.Doc != null && t.Doc.FilePath != null ? t.Doc.FilePath : t.Name;
             t.Dot.Visibility = t.Doc != null && t.Doc.IsDirty && t.Diff == null ? Visibility.Visible : Visibility.Collapsed;
-            if (act) { t.Header.SetResourceReference(Border.BackgroundProperty, "Bg"); t.Header.SetResourceReference(Border.BorderBrushProperty, "AccentText"); t.Title.SetResourceReference(TextBlock.ForegroundProperty, "Text"); t.Title.FontWeight = FontWeights.SemiBold; }
-            else { t.Header.Background = Brushes.Transparent; t.Header.BorderBrush = Brushes.Transparent; t.Title.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); t.Title.FontWeight = FontWeights.Normal; }
+            bool hover = t.Header.IsMouseOver;
+            t.Close.Visibility = act || hover ? Visibility.Visible : Visibility.Hidden;   // hidden keeps the tab's width
+            if (act) { t.Header.Background = Brushes.Transparent; t.Under.SetResourceReference(Border.BackgroundProperty, "AccentText"); t.Title.SetResourceReference(TextBlock.ForegroundProperty, "Text"); t.Dot.SetResourceReference(Border.BackgroundProperty, "Text"); t.Title.FontWeight = FontWeights.SemiBold; }
+            else
+            {
+                if (hover) t.Header.SetResourceReference(Border.BackgroundProperty, "HoverBg"); else t.Header.Background = Brushes.Transparent;
+                t.Under.Background = Brushes.Transparent; t.Title.SetResourceReference(TextBlock.ForegroundProperty, hover ? "Text" : "Muted"); t.Dot.SetResourceReference(Border.BackgroundProperty, "Muted"); t.Title.FontWeight = FontWeights.Normal;
+            }
         }
 
         public void Activate(Tab t)
@@ -298,6 +323,13 @@ namespace HallowNotes
                 if (IsLoaded) ActiveView.Focus();
             }
             t.Header.BringIntoView();
+            if (t.Header.ActualWidth == 0)
+            {
+                // a new tab isn't laid out yet: scroll it into view once it has a size (v1.1: the open tab is never cut off)
+                SizeChangedEventHandler once = null;
+                once = (o, e) => { t.Header.SizeChanged -= once; if (t == Active) t.Header.BringIntoView(); };
+                t.Header.SizeChanged += once;
+            }
             UpdateTitle(); UpdateStatus(); ApplyFindHighlight();
             if (!SnapMode && t.Doc != null && t.Doc.FilePath != null && IsLoaded) CheckDisk();
         }
@@ -459,7 +491,7 @@ namespace HallowNotes
             var ip = infoIcon as System.Windows.Shapes.Path; if (ip != null) { ip.Data = Icons.Get(icon ?? "circle-info"); ip.Fill = Accent.Brush; }
             infoButtons.Children.Clear();
             if (buttons != null) foreach (var b in buttons) { var a = b.Value; var btn = Ui.Btn(b.Key, null, () => a()); btn.Margin = new Thickness(6, 0, 0, 0); infoButtons.Children.Add(btn); }
-            var x = Ui.IconBtn("x", "Close", HideInfo); x.SetResourceReference(StyleProperty, "Flat"); x.Tag = "icon"; x.Content = "Close"; x.Margin = new Thickness(6, 0, 0, 0); infoButtons.Children.Add(x);
+            var x = Ui.Ghost("Close", "Close", HideInfo, true); x.Margin = new Thickness(6, 0, 0, 0); infoButtons.Children.Add(x);
             infoBar.Visibility = Visibility.Visible;
         }
         public string InfoText { get { return infoBar.Visibility == Visibility.Visible ? infoText.Text : null; } }

@@ -10,6 +10,11 @@ third-party libraries; built with the C# compiler that ships with Windows. Part 
 It's a normal windowed app with no tray icon. The first `HallowNotes.exe` owns the window and answers the family pipe; starting
 it again (`HallowNotes.exe file.txt:120`, "Open with", drag and drop) hands the file to that window as a new tab.
 
+**New in 1.1:** a cleaner, calmer look matching Hallow Hub - one quiet surface for the menu, tabs, find panel and status bar (no
+lines between them), text tabs with the accent underline (close button on the open tab and under the mouse), find / More (⋯) /
+Settings on the right, menus that don't fit a narrow window fold into More, quiet find options and buttons (Find all is the one
+accent button), borderless settings cards and slim scroll bars, in light and dark.
+
 ## Speed (measured by `tests\NotesTests.exe` on this PC)
 
 | What | Result |

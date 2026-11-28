@@ -32,24 +32,31 @@ namespace HallowNotes
     public partial class MainWindow
     {
         // ================================================================ menu
+        // v1.1: each top menu is made by a function, so a menu that doesn't fit the window's width can be made again inside "More"
+        readonly List<Func<MenuItem>> menuMakers = new List<Func<MenuItem>>();
         Menu BuildMenu()
         {
-            var m = new Menu { VerticalAlignment = VerticalAlignment.Center };
-            Func<string, MenuItem[], MenuItem> top = (h, items) => { var mi = new MenuItem { Header = h }; foreach (var i in items) { if (i == null) mi.Items.Add(new Separator()); else mi.Items.Add(i); } m.Items.Add(mi); return mi; };
+            var m = new Menu { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
+            var row = new FrameworkElementFactory(typeof(StackPanel)); row.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+            m.ItemsPanel = new ItemsPanelTemplate(row);
+            Func<string, MenuItem[], MenuItem> top = (h, items) => { var mi = new MenuItem { Header = h }; foreach (var i in items) { if (i == null) mi.Items.Add(new Separator()); else mi.Items.Add(i); } return mi; };
+            menuMakers.Clear();
+            menuMakers.Add(() => {
             var recent = new MenuItem { Header = "Recent files" };
             recent.SubmenuOpened += (o, e) => { if (e.OriginalSource != recent) return; FillRecent(recent); };
             recent.Items.Add(new MenuItem { Header = "(none)", IsEnabled = false });
-            top("_File", new[] {
+            return top("_File", new[] {
                 Item("New", () => NewTab(), false, "Ctrl+N"), Item("Open...", OpenDialog, false, "Ctrl+O"), recent, Item("Reopen closed tab", ReopenClosed, false, "Ctrl+Shift+T"), null,
                 Item("Save", () => Save(Active, false), false, "Ctrl+S"), Item("Save as...", () => Save(Active, true), false, "Ctrl+Shift+S"), Item("Save all", SaveAll), null,
                 Item("Reload from disk", () => ReloadTab(Active, null)), Item("Close tab", () => { if (Active != null) CloseTab(Active, true); }, false, "Ctrl+W"), Item("Close all", () => { foreach (var t in Tabs.ToList()) if (!CloseTab(t, true)) break; }), null,
-                Item("Exit", () => Close(), false, "Alt+F4") });
+                Item("Exit", () => Close(), false, "Alt+F4") }); });
             Func<Action<EditorView>, Action> V = a => () => { if (Active != null && Active.Diff == null) a(ActiveView); };
+            menuMakers.Add(() => {
             var sort = new MenuItem { Header = "Sort lines" };
             foreach (var x in new[] { Item("Ascending", V(v => SortLines(v, false, false, false))), Item("Descending", V(v => SortLines(v, true, false, false))), Item("Ascending, ignoring case", V(v => SortLines(v, false, true, false))), Item("Numbers (ascending)", V(v => SortLines(v, false, false, true))) }) sort.Items.Add(x);
             var caseMenu = new MenuItem { Header = "Convert case" };
             foreach (var x in new[] { Item("UPPER CASE", V(v => v.TransformSelections(s => s.ToUpperInvariant())), false, "Ctrl+Shift+U"), Item("lower case", V(v => v.TransformSelections(s => s.ToLowerInvariant())), false, "Ctrl+U"), Item("Title Case", V(v => v.TransformSelections(TextTools.TitleCase))) }) caseMenu.Items.Add(x);
-            top("_Edit", new[] {
+            return top("_Edit", new[] {
                 Item("Undo", V(v => v.Undo()), false, "Ctrl+Z"), Item("Redo", V(v => v.Redo()), false, "Ctrl+Y"), null,
                 Item("Cut", V(v => v.Cut()), false, "Ctrl+X"), Item("Copy", V(v => v.Copy()), false, "Ctrl+C"), Item("Paste", V(v => v.Paste()), false, "Ctrl+V"), Item("Select all", V(v => v.SelectAll()), false, "Ctrl+A"), null,
                 Item("Duplicate line", V(v => v.DuplicateLines()), false, "Ctrl+D"), Item("Delete line", V(v => v.DeleteLines()), false, "Ctrl+L"), Item("Move line up", V(v => v.MoveLines(true)), false, "Ctrl+Shift+Up"), Item("Move line down", V(v => v.MoveLines(false)), false, "Ctrl+Shift+Down"),
@@ -57,20 +64,27 @@ namespace HallowNotes
                 caseMenu, sort, Item("Remove duplicate lines", V(v => Transform(v, s => TextTools.RemoveDuplicates(s, v.Document.EolText, false), true))), Item("Remove consecutive duplicate lines", V(v => Transform(v, s => TextTools.RemoveDuplicates(s, v.Document.EolText, true), true))),
                 Item("Trim trailing spaces", V(v => Transform(v, TextTools.TrimTrailing, true))), null,
                 Item("Add next occurrence", V(v => v.AddNextOccurrence()), false, "Ctrl+Shift+D"), Item("Add caret above", V(v => v.HandleKey(Key.Up, ModifierKeys.Control | ModifierKeys.Alt)), false, "Ctrl+Alt+Up"), Item("Add caret below", V(v => v.HandleKey(Key.Down, ModifierKeys.Control | ModifierKeys.Alt)), false, "Ctrl+Alt+Down"),
-                Item("Column selection: Alt+drag or Alt+Shift+arrows", null) });
-            top("_Search", new[] {
+                Item("Column selection: Alt+drag or Alt+Shift+arrows", null) }); });
+            menuMakers.Add(() => top("_Search", new[] {
                 Item("Find...", () => ShowFind("find"), false, "Ctrl+F"), Item("Replace...", () => ShowFind("replace"), false, "Ctrl+H"), Item("Find in files...", () => ShowFind("files"), false, "Ctrl+Shift+F"), null,
                 Item("Find next", () => FindNext(true), false, "F3"), Item("Find previous", () => FindNext(false), false, "Shift+F3"), null,
-                Item("Go to line...", ShowGoTo, false, "Ctrl+G"), Item("Go to matching bracket", V(v => v.HandleKey(Key.B, ModifierKeys.Control)), false, "Ctrl+B") });
+                Item("Go to line...", ShowGoTo, false, "Ctrl+G"), Item("Go to matching bracket", V(v => v.HandleKey(Key.B, ModifierKeys.Control)), false, "Ctrl+B") }));
+            menuMakers.Add(() => {
             var view = top("_View", new MenuItem[0]);
             view.SubmenuOpened += (o, e) => { if (e.OriginalSource == view) FillView(view); };
             FillView(view);
+            return view; });
+            menuMakers.Add(() => {
             var enc = top("En_coding", new MenuItem[0]);
             enc.SubmenuOpened += (o, e) => { if (e.OriginalSource != enc) return; enc.Items.Clear(); foreach (var i in EncodingItems()) { if (i == null) enc.Items.Add(new Separator()); else enc.Items.Add(i); } };
             enc.Items.Add(new MenuItem { Header = "..." });
+            return enc; });
+            menuMakers.Add(() => {
             var lang = top("_Language", new MenuItem[0]);
             lang.SubmenuOpened += (o, e) => { if (e.OriginalSource != lang) return; lang.Items.Clear(); foreach (var l in Languages.All) { var ll = l; lang.Items.Add(Item(l.Name, () => SetLanguage(ll), Active != null && Active.Doc != null && Active.Doc.Lang == l)); } };
             lang.Items.Add(new MenuItem { Header = "..." });
+            return lang; });
+            menuMakers.Add(() => {
             var cmp = new MenuItem { Header = "Compare with" };
             cmp.SubmenuOpened += (o, e) =>
             {
@@ -84,15 +98,46 @@ namespace HallowNotes
             hashes.Items.Add(Item("SHA-256", () => ShowHash("SHA-256"))); hashes.Items.Add(Item("MD5", () => ShowHash("MD5")));
             var codec = new MenuItem { Header = "Encode / decode" };
             foreach (var x in new[] { Item("Base64 encode", V(v => Transform(v, TextTools.Base64Encode, false))), Item("Base64 decode", V(v => Transform(v, TextTools.Base64Decode, false))), Item("URL encode", V(v => Transform(v, TextTools.UrlEncode, false))), Item("URL decode", V(v => Transform(v, TextTools.UrlDecode, false))) }) codec.Items.Add(x);
-            top("_Tools", new[] {
+            return top("_Tools", new[] {
                 Item("Format JSON", V(v => Transform(v, s => TextTools.JsonFormat(s, v.Document.IndentUnit, false).Replace("\n", v.Document.EolText), false)), false, "Ctrl+Alt+Shift+J"), Item("Minify JSON", V(v => Transform(v, s => TextTools.JsonFormat(s, "", true), false))),
                 Item("Format XML", V(v => Transform(v, s => TextTools.XmlFormat(s, v.Document.IndentUnit, false).Replace("\n", v.Document.EolText), false))), Item("Minify XML", V(v => Transform(v, s => TextTools.XmlFormat(s, "", true), false))), null,
-                codec, hashes, null, cmp });
-            top("_Macro", new[] {
-                Item("Start / stop recording", ToggleRecord, false, "Ctrl+Shift+R"), Item("Play", () => PlayMacro(1), false, "Ctrl+Shift+P"), Item("Play until the end of the file", () => { if (Active != null && Active.Diff == null) { int n = Macro.PlayToEnd(ActiveView, 100000); Msg("Played the macro " + n + " times."); } }), Item("Play several times...", () => AskNumber("Play the macro how many times?", n => PlayMacro(n))) });
-            top("_Settings", new[] { Item("Settings...", () => OpenSettings(null)), Item("Open text files with Hallow Notes (how to)", () => OpenSettings("assoc")) });
-            top("_Help", new[] { Item("Keyboard shortcuts", ShowShortcuts, false, "F1"), Item("Check for updates", () => { CheckForUpdate(true); OpenSettings("about"); }), Item("About Hallow Notes", () => OpenSettings("about")) });
+                codec, hashes, null, cmp }); });
+            menuMakers.Add(() => top("_Macro", new[] {
+                Item("Start / stop recording", ToggleRecord, false, "Ctrl+Shift+R"), Item("Play", () => PlayMacro(1), false, "Ctrl+Shift+P"), Item("Play until the end of the file", () => { if (Active != null && Active.Diff == null) { int n = Macro.PlayToEnd(ActiveView, 100000); Msg("Played the macro " + n + " times."); } }), Item("Play several times...", () => AskNumber("Play the macro how many times?", n => PlayMacro(n))) }));
+            menuMakers.Add(() => top("_Settings", new[] { Item("Settings...", () => OpenSettings(null)), Item("Open text files with Hallow Notes (how to)", () => OpenSettings("assoc")) }));
+            menuMakers.Add(() => top("_Help", new[] { Item("Keyboard shortcuts", ShowShortcuts, false, "F1"), Item("Check for updates", () => { CheckForUpdate(true); OpenSettings("about"); }), Item("About Hallow Notes", () => OpenSettings("about")) }));
+            foreach (var make in menuMakers) m.Items.Add(make());
             return m;
+        }
+        // the top menus that don't fit the window's width are hidden from the right (they're in "More" then)
+        void FitMenu()
+        {
+            if (menu == null || menu.ActualWidth <= 0) return;
+            double avail = menu.ActualWidth, used = 0; bool full = false;
+            foreach (MenuItem mi in menu.Items)
+            {
+                mi.Visibility = Visibility.Visible;
+                mi.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                used += mi.DesiredSize.Width;
+                if (used > avail) full = true;
+                mi.Visibility = full ? Visibility.Collapsed : Visibility.Visible;
+            }
+        }
+        public List<string> FoldedMenus { get { return menu.Items.Cast<MenuItem>().Where(x => x.Visibility != Visibility.Visible).Select(x => ((string)x.Header).Replace("_", "")).ToList(); } }
+        // "More" (the ... button): the menus that don't fit, then a few handy switches
+        public MenuItem[] MoreItems()
+        {
+            var list = new List<MenuItem>();
+            for (int i = 0; i < menu.Items.Count && i < menuMakers.Count; i++) if (((MenuItem)menu.Items[i]).Visibility != Visibility.Visible) list.Add(menuMakers[i]());
+            if (list.Count > 0) list.Add(null);
+            list.Add(Item("Find in files...", () => ShowFind("files"), false, "Ctrl+Shift+F"));
+            list.Add(Item("Go to line...", ShowGoTo, false, "Ctrl+G"));
+            list.Add(null);
+            list.Add(Item("Split view", () => SetSplit(!Split), Split, "Ctrl+\\"));
+            list.Add(Item("Word wrap", () => { S.WordWrap = !S.WordWrap; ApplySettings(); SaveSettingsSoon(); }, S.WordWrap, "Alt+Z"));
+            list.Add(null);
+            list.Add(Item("Keyboard shortcuts", ShowShortcuts, false, "F1"));
+            return list.ToArray();
         }
         void FillRecent(MenuItem recent)
         {
@@ -227,8 +272,8 @@ namespace HallowNotes
 
         static ToggleButton Chip(string text, string tip)
         {
-            var b = new ToggleButton { Content = text, ToolTip = tip, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(4, 0, 0, 0), MinWidth = 30, Focusable = false, FontFamily = new FontFamily("Consolas"), FontWeight = FontWeights.SemiBold };
-            b.SetResourceReference(StyleProperty, "Chip"); return b;
+            var b = new ToggleButton { Content = text, ToolTip = tip, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(2, 0, 0, 0), MinWidth = 30, Focusable = false, FontFamily = new FontFamily("Consolas"), FontWeight = FontWeights.SemiBold };
+            b.SetResourceReference(StyleProperty, "Pill"); return b;
         }
         TextBox Field(double width)
         {
@@ -237,7 +282,8 @@ namespace HallowNotes
         }
         Border BuildFind()
         {
-            var grid = new Grid { Margin = new Thickness(10, 7, 8, 7) };
+            // v1.1: calmer - quiet option chips, arrow buttons for previous / next, ghost buttons; "Find all" is the one accent button
+            var grid = new Grid { Margin = new Thickness(16, 10, 10, 10) };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             for (int i = 0; i < 3; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Func<string, TextBlock> label = s => { var t = new TextBlock { Text = s, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), FontSize = 12 }; t.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); return t; };
@@ -253,11 +299,11 @@ namespace HallowNotes
             var b0 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) };
             findStatus = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 10, 0), FontSize = 12, MinWidth = 90 }; findStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             b0.Children.Add(findStatus);
-            var prev = Ui.Btn("Previous", "Find previous (Shift+F3)", () => FindNext(false)); var next = Ui.Btn("Next", "Find next (F3)", () => FindNext(true));
-            var count = Ui.Btn("Count", "Count the matches", CountMatches);
-            foreach (var b in new[] { prev, next, count }) { b.Margin = new Thickness(4, 0, 0, 0); b0.Children.Add(b); }
+            var prev = Ui.Ghost("Previous", "Find previous (Shift+F3)", () => FindNext(false), true); var next = Ui.Ghost("Next", "Find next (F3)", () => FindNext(true), true);
+            var count = Ui.Ghost("Count", "Count the matches", CountMatches);
+            foreach (var b in new[] { prev, next, count }) { b.Margin = new Thickness(2, 0, 0, 0); b0.Children.Add(b); }
             findRowButtons = b0;
-            var close = Ui.IconBtn("x", "Close (Esc)", HideFind); close.Content = "Close"; close.Tag = "icon"; close.SetResourceReference(StyleProperty, "Flat"); close.Margin = new Thickness(6, 0, 0, 0);
+            var close = Ui.Ghost("Close", "Close (Esc)", HideFind, true); close.Margin = new Thickness(6, 0, 0, 0);
             b0.Children.Add(close);
             Grid.SetColumn(b0, 2); grid.Children.Add(b0);
             // row 1: replace
@@ -266,8 +312,8 @@ namespace HallowNotes
             Grid.SetRow(replaceBox, 1); Grid.SetColumn(replaceBox, 1);
             var b1 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 6, 0, 0) };
             inSelBtn = Chip("In selection", "Replace all only inside the selection"); inSelBtn.FontFamily = new FontFamily("Segoe UI"); inSelBtn.FontWeight = FontWeights.Normal;
-            var rep = Ui.Btn("Replace", "Replace this match and find the next", ReplaceOne); var repAll = Ui.Btn("Replace all", "Replace every match (one undo step)", () => ReplaceAll());
-            b1.Children.Add(inSelBtn); foreach (var b in new[] { rep, repAll }) { b.Margin = new Thickness(4, 0, 0, 0); b1.Children.Add(b); }
+            var rep = Ui.Ghost("Replace", "Replace this match and find the next", ReplaceOne); var repAll = Ui.Ghost("Replace all", "Replace every match (one undo step)", () => ReplaceAll());
+            b1.Children.Add(inSelBtn); foreach (var b in new[] { rep, repAll }) { b.Margin = new Thickness(2, 0, 0, 0); b1.Children.Add(b); }
             Grid.SetRow(b1, 1); Grid.SetColumn(b1, 2);
             grid.Children.Add(l1); grid.Children.Add(replaceBox); grid.Children.Add(b1);
             replaceRow = replaceBox; replaceButtons = b1;
@@ -276,7 +322,7 @@ namespace HallowNotes
             var r2 = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
             folderBox = Field(260); folderBox.Width = double.NaN;
             maskBox = Field(120); maskBox.Margin = new Thickness(6, 0, 0, 0); maskBox.ToolTip = "Which files: *.cs;*.txt (empty or *.* = all)";
-            var browse = Ui.Btn("...", "Choose the folder", BrowseFolder); browse.Margin = new Thickness(6, 0, 0, 0); browse.Padding = new Thickness(10, 4, 10, 4);
+            var browse = Ui.Ghost("Open", "Choose the folder", BrowseFolder, true); browse.Margin = new Thickness(4, 0, 0, 0);
             DockPanel.SetDock(maskBox, Dock.Right); DockPanel.SetDock(browse, Dock.Right);
             r2.Children.Add(maskBox); r2.Children.Add(browse); r2.Children.Add(folderBox);
             Grid.SetRow(r2, 2); Grid.SetColumn(r2, 1); grid.Children.Add(r2);
@@ -287,8 +333,8 @@ namespace HallowNotes
             b2.Children.Add(subBtn); b2.Children.Add(all);
             Grid.SetRow(b2, 2); Grid.SetColumn(b2, 2); grid.Children.Add(b2);
             filesRow = r2;
-            findPanel = new Border { Child = grid, BorderThickness = new Thickness(0, 1, 0, 0), Visibility = Visibility.Collapsed };
-            Res(findPanel, Border.BackgroundProperty, "Panel"); Res(findPanel, Border.BorderBrushProperty, "Line");
+            findPanel = new Border { Child = grid, Visibility = Visibility.Collapsed };
+            Res(findPanel, Border.BackgroundProperty, "Chrome");
             folderBox.Text = S.LastFindFolder; maskBox.Text = S.LastFindMask;
             // live search while typing
             findBox.TextChanged += (o, e) => { ReadFind(); if (findMode != "files") Incremental(); };
@@ -436,10 +482,10 @@ namespace HallowNotes
         Border BuildResults()
         {
             var dp = new DockPanel();
-            var head = new DockPanel { Margin = new Thickness(10, 5, 6, 5) };
-            resultsHeader = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold, FontSize = 12 }; resultsHeader.SetResourceReference(TextBlock.ForegroundProperty, "Text");
-            var stop = fifStopBtn = Ui.Btn("Stop", "Stop searching", () => { if (fifStop != null) fifStop.Cancel(); }); stop.Padding = new Thickness(10, 3, 10, 3); stop.Visibility = Visibility.Collapsed;
-            var close = Ui.IconBtn("x", "Close the results", () => { if (fifStop != null) fifStop.Cancel(); resultsPanel.Visibility = Visibility.Collapsed; }); close.Content = "Close"; close.Tag = "icon"; close.SetResourceReference(StyleProperty, "Flat");
+            var head = new DockPanel { Margin = new Thickness(16, 6, 10, 4) };
+            resultsHeader = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis }; resultsHeader.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+            var stop = fifStopBtn = Ui.Ghost("Stop", "Stop searching", () => { if (fifStop != null) fifStop.Cancel(); }); stop.Visibility = Visibility.Collapsed;
+            var close = Ui.Ghost("Close", "Close the results", () => { if (fifStop != null) fifStop.Cancel(); resultsPanel.Visibility = Visibility.Collapsed; }, true);
             var bs = new StackPanel { Orientation = Orientation.Horizontal }; bs.Children.Add(stop); bs.Children.Add(close);
             DockPanel.SetDock(bs, Dock.Right); head.Children.Add(bs); head.Children.Add(resultsHeader);
             DockPanel.SetDock(head, Dock.Top); dp.Children.Add(head);
@@ -449,7 +495,7 @@ namespace HallowNotes
             ScrollViewer.SetHorizontalScrollBarVisibility(resultsList, ScrollBarVisibility.Disabled);
             var tb = new FrameworkElementFactory(typeof(TextBlock));
             tb.SetBinding(TextBlock.TextProperty, new Binding("Display")); tb.SetBinding(TextBlock.FontWeightProperty, new Binding("Weight"));
-            tb.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis); tb.SetValue(TextBlock.PaddingProperty, new Thickness(10, 2, 6, 2));
+            tb.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis); tb.SetValue(TextBlock.PaddingProperty, new Thickness(10, 3, 6, 3));
             resultsList.ItemTemplate = new DataTemplate { VisualTree = tb };
             var item = new Style(typeof(ListBoxItem));
             var tpl = new ControlTemplate(typeof(ListBoxItem));
@@ -463,8 +509,9 @@ namespace HallowNotes
             resultsList.MouseDoubleClick += (o, e) => OpenResult();
             resultsList.KeyDown += (o, e) => { if (e.Key == Key.Enter) { OpenResult(); e.Handled = true; } };
             dp.Children.Add(resultsList);
-            resultsPanel = new Border { Child = dp, Height = 220, BorderThickness = new Thickness(0, 1, 0, 0), Visibility = Visibility.Collapsed };
-            Res(resultsPanel, Border.BackgroundProperty, "Panel"); Res(resultsPanel, Border.BorderBrushProperty, "Line");
+            resultsList.Margin = new Thickness(6, 0, 6, 6);
+            resultsPanel = new Border { Child = dp, Height = 220, Visibility = Visibility.Collapsed };
+            Res(resultsPanel, Border.BackgroundProperty, "Chrome");
             return resultsPanel;
         }
         void OpenResult()
@@ -519,9 +566,10 @@ namespace HallowNotes
             goToLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) }; goToLabel.SetResourceReference(TextBlock.ForegroundProperty, "Text");
             goToBox = Field(160);
             var sp = new StackPanel { Orientation = Orientation.Horizontal }; sp.Children.Add(goToLabel); sp.Children.Add(goToBox);
-            goTo = new Border { Child = sp, Padding = new Thickness(14, 10, 14, 10), CornerRadius = new CornerRadius(0, 0, 10, 10), BorderThickness = new Thickness(1, 0, 1, 1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
-            Res(goTo, Border.BackgroundProperty, "PanelHi"); Res(goTo, Border.BorderBrushProperty, "Line");
-            goTo.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, Opacity = 0.35, ShadowDepth = 3 };
+            // v1.1: a calm floating card (no frame), a little below the tabs
+            goTo = new Border { Child = sp, Padding = new Thickness(16, 10, 12, 10), Margin = new Thickness(0, 10, 0, 0), CornerRadius = new CornerRadius(10), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
+            Res(goTo, Border.BackgroundProperty, "PanelHi");
+            goTo.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, Opacity = 0.25, ShadowDepth = 2 };
             Grid.SetColumnSpan(goTo, 3); editorArea.Children.Add(goTo);
             goToBox.PreviewKeyDown += (o, e) =>
             {

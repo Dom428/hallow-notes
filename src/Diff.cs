@@ -153,8 +153,10 @@ namespace HallowNotes
         }
         void AddHeader(string name, int col)
         {
-            var b = new Border { Background = Ui.Res("Panel"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(10, 5, 10, 5) };
-            b.Child = new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
+            var b = new Border { Padding = new Thickness(14, 6, 10, 6) };   // v1.1: a quiet name row, no line
+            b.SetResourceReference(Border.BackgroundProperty, "Chrome");
+            var t = new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis }; t.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            b.Child = t;
             SetColumn(b, col); if (col == 2) SetColumnSpan(b, 2); Children.Add(b);
         }
         static Brush Back(DiffKind k, bool left)

@@ -76,7 +76,7 @@ namespace HallowNotes
                 }
             }
             double vy = (view.TopLine - first) * RowH;
-            dc.DrawRectangle(EdColors.CurLine, new Pen(EdColors.Ws, 1), new Rect(0.5, Math.Max(0, vy), ActualWidth - 1, view.VisibleRows * RowH));
+            dc.DrawRoundedRectangle(EdColors.CurLine, null, new Rect(0, Math.Max(0, vy), ActualWidth, view.VisibleRows * RowH), 3, 3);   // v1.1: no frame
         }
         TK Kind(int i) { foreach (var t in toks) if (i >= t.Start && i < t.Start + t.Len) return t.Kind; return TK.Text; }
         void ScrollTo(Point p)

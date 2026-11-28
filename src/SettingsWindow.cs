@@ -23,10 +23,10 @@ namespace HallowNotes
             w = owner; S = owner.S;
             Title = "Hallow Notes Settings"; Width = 820; Height = 620; MinWidth = 640; MinHeight = 420; WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Ui.Prepare(this); SetResourceReference(BackgroundProperty, "Bg");
-            var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) }); g.ColumnDefinitions.Add(new ColumnDefinition());
-            var side = new Border { Child = nav, BorderThickness = new Thickness(0, 0, 1, 0) }; side.SetResourceReference(Border.BackgroundProperty, "Panel"); side.SetResourceReference(Border.BorderBrushProperty, "Line");
+            var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(184) }); g.ColumnDefinitions.Add(new ColumnDefinition());
+            var side = new Border { Child = nav }; side.SetResourceReference(Border.BackgroundProperty, "Chrome");   // v1.1: no line, a calm surface
             g.Children.Add(side);
-            var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body, Padding = new Thickness(22, 18, 22, 18) };
+            var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body, Padding = new Thickness(24, 20, 24, 20) };
             Grid.SetColumn(sv, 1); g.Children.Add(sv);
             Content = g;
             Page("general", "Look", "circle-half-stroke", General);
@@ -39,9 +39,11 @@ namespace HallowNotes
         void Page(string id, string title, string icon, Func<FrameworkElement> build)
         {
             // a plain row (the family button template centres its content)
-            var b = new Border { Margin = new Thickness(0, 0, 0, 4), Padding = new Thickness(12, 8, 10, 8), Tag = id, CornerRadius = new CornerRadius(8), Cursor = System.Windows.Input.Cursors.Hand, Background = Brushes.Transparent };
-            b.Child = Icons.WithText(icon, title, 14, Ui.Res("Text"));
+            var b = new Border { Margin = new Thickness(0, 0, 0, 2), Padding = new Thickness(12, 8, 10, 8), Tag = id, CornerRadius = new CornerRadius(6), Cursor = System.Windows.Input.Cursors.Hand, Background = Brushes.Transparent };
+            b.Child = Icons.WithText(icon, title, 13, Ui.Res("Text"));
             b.MouseLeftButtonUp += (o, e) => Go(id);
+            b.MouseEnter += (o, e) => { if ((string)b.Tag != current) b.SetResourceReference(Border.BackgroundProperty, "HoverBg"); };
+            b.MouseLeave += (o, e) => { if ((string)b.Tag != current) b.Background = Brushes.Transparent; };
             nav.Children.Add(b);
             pages[id] = null;
             builders[id] = build;
@@ -52,7 +54,12 @@ namespace HallowNotes
             if (!builders.ContainsKey(id)) return;
             current = id;
             body.Content = builders[id]();   // rebuilt each time (always shows the current values)
-            foreach (Border b in nav.Children.OfType<Border>()) { if ((string)b.Tag == id) b.SetResourceReference(Border.BackgroundProperty, "PanelHi"); else b.Background = Brushes.Transparent; }
+            foreach (Border b in nav.Children.OfType<Border>())
+            {
+                bool on = (string)b.Tag == id;
+                if (on) b.SetResourceReference(Border.BackgroundProperty, "PanelHi"); else b.Background = Brushes.Transparent;
+                var tx = ((Panel)b.Child).Children.OfType<TextBlock>().FirstOrDefault(); if (tx != null) tx.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+            }
         }
         public string CurrentPage { get { return current; } }
         void Changed() { w.ApplySettings(); S.Save(); }
@@ -61,8 +68,8 @@ namespace HallowNotes
         FrameworkElement Combo(string label, string[] items, int sel, Action<int> changed)
         {
             var dp = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
-            var t = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Width = 200, TextWrapping = TextWrapping.Wrap }; t.SetResourceReference(TextBlock.ForegroundProperty, "Text");
-            var c = new ComboBox { Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
+            var t = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Width = 150, Margin = new Thickness(0, 0, 8, 0), TextWrapping = TextWrapping.Wrap }; t.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+            var c = new ComboBox { Width = 200, HorizontalAlignment = HorizontalAlignment.Left };
             c.SetResourceReference(StyleProperty, "Combo");
             foreach (var i in items) c.Items.Add(i);
             c.SelectedIndex = sel; c.SelectionChanged += (o, e) => changed(c.SelectedIndex);

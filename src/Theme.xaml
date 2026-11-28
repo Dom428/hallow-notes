@@ -9,6 +9,8 @@
     <SolidColorBrush x:Key="Line" Color="#3A3248"/>
     <SolidColorBrush x:Key="Text" Color="#ECE8F4"/>
     <SolidColorBrush x:Key="Muted" Color="#8F88A0"/>
+    <!-- v1.1: the window chrome (menu, tabs, find panel, status bar) - one calm surface between Bg (the text) and Panel -->
+    <SolidColorBrush x:Key="Chrome" Color="#1E1927"/>
     <SolidColorBrush x:Key="CheckedBg" Color="#C8414B"/>
     <SolidColorBrush x:Key="CheckedLine" Color="#E05A64"/>
 
@@ -217,16 +219,69 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <!-- Chips: accent while on -->
+    <!-- Chips (v1.1, as Hallow Hub: calm - the text colour fills a chip while it's on, so the accent stays for the one main action) -->
     <Style x:Key="Chip" TargetType="ToggleButton" BasedOn="{StaticResource Btn}">
         <Setter Property="Padding" Value="14,6"/>
         <Style.Resources>
-            <SolidColorBrush x:Key="CheckedBg" Color="#FF9E7A"/>
-            <SolidColorBrush x:Key="CheckedLine" Color="#FFC2AA"/>
+            <SolidColorBrush x:Key="CheckedBg" Color="#ECE8F4"/>
+            <SolidColorBrush x:Key="CheckedLine" Color="#ECE8F4"/>
         </Style.Resources>
         <Style.Triggers>
-            <Trigger Property="IsChecked" Value="True"><Setter Property="Foreground" Value="#2B0A1A"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+            <Trigger Property="IsChecked" Value="True"><Setter Property="Foreground" Value="#16121C"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
         </Style.Triggers>
+    </Style>
+    <!-- v1.1: a quiet chip (find options): no fill or line until it's on -->
+    <Style x:Key="Pill" TargetType="ToggleButton" BasedOn="{StaticResource Chip}">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="Foreground" Value="#CFC8DC"/>
+        <Setter Property="Padding" Value="10,5"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Style.Resources>
+            <SolidColorBrush x:Key="CheckedBg" Color="#ECE8F4"/>
+            <SolidColorBrush x:Key="CheckedLine" Color="#ECE8F4"/>
+        </Style.Resources>
+    </Style>
+    <!-- v1.1: a ghost button - no fill or line, a soft veil under the mouse (top bar, tab bar, find panel, status bar) -->
+    <Style x:Key="Ghost" TargetType="ButtonBase">
+        <Setter Property="Foreground" Value="#CFC8DC"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="Padding" Value="10,6"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ButtonBase">
+                    <Grid>
+                        <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6"/>
+                        <Border x:Name="hl" Background="#FFFFFE" Opacity="0" CornerRadius="6"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}">
+                            <Path x:Name="ic" Data="{Binding Content, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource IconConv}}"
+                                  Visibility="{Binding Content, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource IconVis}}"
+                                  Margin="{Binding Content, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource IconGap}}"
+                                  Fill="{TemplateBinding Foreground}" Stretch="Uniform" Width="13" Height="13" VerticalAlignment="Center"/>
+                            <ContentPresenter x:Name="cp" VerticalAlignment="Center"
+                                  Visibility="{Binding Content, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource LabelVis}}"/>
+                        </StackPanel>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="hl" Property="Opacity" Value="0.08"/><Setter Property="Foreground" Value="#ECE8F4"/></Trigger>
+                        <Trigger Property="IsPressed" Value="True"><Setter TargetName="hl" Property="Opacity" Value="0.14"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger>
+                        <Trigger Property="Tag" Value="icon"><Setter TargetName="cp" Property="Visibility" Value="Collapsed"/><Setter TargetName="ic" Property="Margin" Value="0"/></Trigger>
+                        <Trigger Property="ToggleButton.IsChecked" Value="True"><Setter TargetName="hl" Property="Opacity" Value="0.12"/><Setter Property="Foreground" Value="#ECE8F4"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- v1.1: the status bar's buttons - ghost buttons in the muted colour -->
+    <Style x:Key="Quiet" TargetType="ButtonBase" BasedOn="{StaticResource Ghost}">
+        <Setter Property="Foreground" Value="#8F88A0"/>
+        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="Padding" Value="8,2"/>
+        <Setter Property="Focusable" Value="False"/>
     </Style>
     <!-- Search box -->
     <Style x:Key="Search" TargetType="TextBox">
@@ -312,14 +367,23 @@
                         <Trigger Property="Role" Value="TopLevelHeader">
                             <Setter TargetName="PART_Popup" Property="Placement" Value="Bottom"/><Setter TargetName="PART_Popup" Property="HorizontalOffset" Value="0"/><Setter TargetName="PART_Popup" Property="VerticalOffset" Value="2"/>
                             <Setter TargetName="icCol" Property="Width" Value="0"/><Setter TargetName="b" Property="Padding" Value="10,5,10,5"/><Setter TargetName="gest" Property="Visibility" Value="Collapsed"/>
+                            <Setter Property="Foreground" Value="#CFC8DC"/>
                         </Trigger>
                         <Trigger Property="Role" Value="TopLevelItem">
                             <Setter TargetName="icCol" Property="Width" Value="0"/><Setter TargetName="b" Property="Padding" Value="10,5,10,5"/><Setter TargetName="gest" Property="Visibility" Value="Collapsed"/>
                         </Trigger>
                         <Trigger Property="Role" Value="SubmenuHeader"><Setter TargetName="arr" Property="Visibility" Value="Visible"/></Trigger>
                         <Trigger Property="IsChecked" Value="True"><Setter TargetName="chk" Property="Visibility" Value="Visible"/><Setter TargetName="ic" Property="Visibility" Value="Collapsed"/></Trigger>
-                        <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="b" Property="Background" Value="#3A3248"/></Trigger>
-                        <Trigger Property="IsSubmenuOpen" Value="True"><Setter TargetName="b" Property="Background" Value="#3A3248"/></Trigger>
+                        <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="b" Property="Background" Value="#3A3248"/><Setter Property="Foreground" Value="#ECE8F4"/></Trigger>
+                        <Trigger Property="IsSubmenuOpen" Value="True"><Setter TargetName="b" Property="Background" Value="#3A3248"/><Setter Property="Foreground" Value="#ECE8F4"/></Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions><Condition Property="Role" Value="TopLevelHeader"/><Condition Property="IsHighlighted" Value="True"/></MultiTrigger.Conditions>
+                            <Setter TargetName="b" Property="Background" Value="#2E2639"/>
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions><Condition Property="Role" Value="TopLevelHeader"/><Condition Property="IsSubmenuOpen" Value="True"/></MultiTrigger.Conditions>
+                            <Setter TargetName="b" Property="Background" Value="#2E2639"/>
+                        </MultiTrigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -341,12 +405,12 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <!-- Thin scroll bars (both orientations) -->
+    <!-- Slim scroll bars (v1.1, as Hallow Hub): a rounded thumb, no arrows or track -->
     <Style x:Key="ThumbBar" TargetType="Thumb">
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Thumb">
-                    <Border x:Name="t" Background="#3A3248" CornerRadius="4"/>
+                    <Border x:Name="t" Background="#3A3248" CornerRadius="3"/>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="t" Property="Background" Value="#55496A"/></Trigger>
                         <Trigger Property="IsDragging" Value="True"><Setter TargetName="t" Property="Background" Value="#55496A"/></Trigger>
@@ -365,10 +429,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ScrollBar">
                     <Grid Background="Transparent">
-                        <Track x:Name="PART_Track" IsDirectionReversed="True" Margin="2,4,2,4">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
                             <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource PageBar}" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
                             <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource PageBar}" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
-                            <Track.Thumb><Thumb Style="{StaticResource ThumbBar}"/></Track.Thumb>
+                            <Track.Thumb><Thumb Style="{StaticResource ThumbBar}" Margin="3,2,3,2"/></Track.Thumb>
                         </Track>
                     </Grid>
                 </ControlTemplate>
@@ -381,10 +445,10 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="ScrollBar">
                             <Grid Background="Transparent">
-                                <Track x:Name="PART_Track" IsDirectionReversed="False" Margin="4,2,4,2">
+                                <Track x:Name="PART_Track" IsDirectionReversed="False">
                                     <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource PageBar}" Command="ScrollBar.PageLeftCommand"/></Track.DecreaseRepeatButton>
                                     <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource PageBar}" Command="ScrollBar.PageRightCommand"/></Track.IncreaseRepeatButton>
-                                    <Track.Thumb><Thumb Style="{StaticResource ThumbBar}"/></Track.Thumb>
+                                    <Track.Thumb><Thumb Style="{StaticResource ThumbBar}" Margin="2,3,2,3"/></Track.Thumb>
                                 </Track>
                             </Grid>
                         </ControlTemplate>
@@ -395,19 +459,12 @@
     </Style>
 
     <!-- ===== Hallow Notes ===== -->
-    <!-- Toolbar buttons: no box until hovered -->
-    <Style x:Key="Flat" TargetType="ButtonBase" BasedOn="{StaticResource Btn}">
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderBrush" Value="Transparent"/>
+    <!-- Toolbar buttons: no box until hovered (v1.1: a ghost button) -->
+    <Style x:Key="Flat" TargetType="ButtonBase" BasedOn="{StaticResource Ghost}">
         <Setter Property="Padding" Value="8,6"/>
         <Setter Property="Focusable" Value="False"/>
     </Style>
-    <Style x:Key="FlatToggle" TargetType="ToggleButton" BasedOn="{StaticResource Flat}">
-        <Style.Resources>
-            <SolidColorBrush x:Key="CheckedBg" Color="#3A3248"/>
-            <SolidColorBrush x:Key="CheckedLine" Color="#55496A"/>
-        </Style.Resources>
-    </Style>
+    <Style x:Key="FlatToggle" TargetType="ToggleButton" BasedOn="{StaticResource Flat}"/>
     <!-- The file list: Explorer-like rows (GridView) and tiles (icons view) -->
     <Style x:Key="List" TargetType="ListView">
         <Setter Property="Background" Value="Transparent"/>
@@ -500,7 +557,7 @@
         </Setter>
     </Style>
     <Style TargetType="GridSplitter">
-        <Setter Property="Background" Value="#3A3248"/>
+        <Setter Property="Background" Value="#2A2333"/>
         <Setter Property="Focusable" Value="False"/>
     </Style>
     <!-- Read-only text / code preview -->

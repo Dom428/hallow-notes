@@ -59,7 +59,7 @@ namespace HallowNotes
             bool l = Look.IsLight;
             var acc = (Color)ColorConverter.ConvertFromString(Accent.TextHex);
             Bg = F(l ? "#FFFFFF" : "#16121C"); Text = F(l ? "#1E1A26" : "#E6E1EF");
-            Gutter = F(l ? "#F6F4FA" : "#1A1522"); GutterText = F(l ? "#8F88A0" : "#5E5770"); GutterCur = F(l ? "#1E1A26" : "#CFC8DC");
+            Gutter = F(l ? "#FFFFFF" : "#16121C"); GutterText = F(l ? "#8F88A0" : "#5E5770"); GutterCur = F(l ? "#1E1A26" : "#CFC8DC");
             CurLine = F(l ? (byte)0x0C : (byte)0x10, l ? Colors.Black : Colors.White);
             Sel = F(l ? (byte)0x45 : (byte)0x55, acc); SelBlur = F(l ? (byte)0x22 : (byte)0x2E, acc);
             Caret = F(Accent.TextHex); Ws = F(l ? "#C6BFD3" : "#4A4258"); Ruler = F(l ? "#ECE8F3" : "#221C2B");
