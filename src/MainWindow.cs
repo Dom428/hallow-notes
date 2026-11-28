@@ -1,0 +1,703 @@
+// Hallow Notes - the window: menu, tabs (dirty dot, middle-click to close), one editor or two (split view: the same document in two
+// panes), the find / replace / find-in-files panel, results, an info bar (file changed on disk, hashes, errors) and the status bar.
+// Unsaved tabs are backed up every few seconds and the session is restored at the next start, like Notepad++.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace HallowNotes
+{
+    public class Tab
+    {
+        public Document Doc; public ViewState S1, S2; public DiffView Diff;
+        public Border Header; public TextBlock Title; public FrameworkElement Dot; public Button Close;
+        public bool AskedAboutDisk;
+        public string Name { get { return Diff != null ? "Compare: " + Path.GetFileName(Diff.LeftName) + " / " + Path.GetFileName(Diff.RightName) : Doc.Name; } }
+    }
+
+    public partial class MainWindow : Window
+    {
+        public static MainWindow Current;
+        public static bool ExitOnQuit = true;   // tests: Quit saves everything but leaves the test run going
+        public readonly NotesSettings S;
+        public readonly bool SnapMode;
+        public readonly List<Tab> Tabs = new List<Tab>();
+        public Tab Active;
+        public readonly EditorHost Ed1 = new EditorHost(), Ed2 = new EditorHost();
+        EditorHost focusedHost;
+        readonly Grid editorArea = new Grid();
+        readonly ContentControl diffHost = new ContentControl();
+        public bool Split { get; private set; }
+        readonly StackPanel tabStrip = new StackPanel { Orientation = Orientation.Horizontal };
+        readonly ScrollViewer tabScroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        readonly Border infoBar = new Border { Visibility = Visibility.Collapsed };
+        readonly TextBlock infoText = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        readonly StackPanel infoButtons = new StackPanel { Orientation = Orientation.Horizontal };
+        FrameworkElement infoIcon;
+        readonly TextBlock stPos = new TextBlock(), stMsg = new TextBlock();
+        readonly Button stLang = StatusBtn(), stIndent = StatusBtn(), stEnc = StatusBtn(), stEol = StatusBtn(), stZoom = StatusBtn(), stMode = StatusBtn();
+        public readonly Macro Macro = new Macro();
+        readonly Stack<string> closedFiles = new Stack<string>();
+        readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
+        DispatcherTimer backupTimer, watchTimer, lookTimer, statusSoon, msgTimer;
+        string lastStatus; bool exiting;
+        public bool FindInFilesRunning;
+        Menu menu;
+
+        public MainWindow(NotesSettings s, bool snap)
+        {
+            Current = this; SnapMode = snap; S = s ?? new NotesSettings(); S.Fix();
+            if (snap || Paths.TestMode) EditorView.Board = new FakeClip();   // tests and snapshots never touch the real clipboard
+            Title = "Hallow Notes"; Width = 1180; Height = 760; MinWidth = 560; MinHeight = 360;
+            Ui.Prepare(this);
+            SetResourceReference(BackgroundProperty, "Bg");
+            focusedHost = Ed1;
+            Build();
+            foreach (var h in new[] { Ed1, Ed2 }) Wire(h);
+            ApplySettings();
+            AllowDrop = true;
+            Drop += OnDrop;
+            DragOver += (o, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+            PreviewKeyDown += OnPreviewKey;
+            Activated += (o, e) => { if (!SnapMode) CheckDisk(); };
+            Closing += OnClosing;
+        }
+
+        static Button StatusBtn() { var b = new Button { Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(2, 0, 0, 0), FontSize = 11.5, MinHeight = 0 }; b.SetResourceReference(StyleProperty, "Flat"); b.Focusable = false; return b; }
+        static void Res(FrameworkElement e, DependencyProperty p, string key) { e.SetResourceReference(p, key); }
+
+        // ================================================================ layout
+        void Build()
+        {
+            var root = new DockPanel { LastChildFill = true };
+            // menu bar
+            menu = BuildMenu();
+            var menuBar = new Border { Padding = new Thickness(4, 2, 4, 2), Child = menu };
+            Res(menuBar, Border.BackgroundProperty, "Panel");
+            DockPanel.SetDock(menuBar, Dock.Top); root.Children.Add(menuBar);
+            // tabs
+            tabScroll.Content = tabStrip;
+            tabScroll.PreviewMouseWheel += (o, e) => { tabScroll.ScrollToHorizontalOffset(tabScroll.HorizontalOffset - e.Delta); e.Handled = true; };
+            var newBtn = Ui.IconBtn("+", "New tab (Ctrl+N)", () => NewTab()); newBtn.SetResourceReference(StyleProperty, "Flat"); newBtn.Tag = "icon"; newBtn.Content = "New tab"; newBtn.Margin = new Thickness(4, 3, 4, 3);
+            // every tab in a list (when there are more than fit)
+            var listBtn = new Button { Content = "All tabs", Tag = "icon", ToolTip = "All tabs", Margin = new Thickness(2, 3, 0, 3), Padding = new Thickness(8, 6, 8, 6) };
+            listBtn.SetResourceReference(StyleProperty, "Flat");
+            listBtn.Click += (o, e) => PopMenuBelow(listBtn, Tabs.Select(t => { var tt = t; return Item((t.Doc != null && t.Doc.IsDirty && t.Diff == null ? "● " : "") + t.Name, () => Activate(tt), t == Active); }).ToArray());
+            var tabRow = new DockPanel();
+            DockPanel.SetDock(newBtn, Dock.Right); tabRow.Children.Add(newBtn);
+            DockPanel.SetDock(listBtn, Dock.Right); tabRow.Children.Add(listBtn); tabRow.Children.Add(tabScroll);
+            var tabBar = new Border { Child = tabRow, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(4, 4, 0, 0) };
+            Res(tabBar, Border.BackgroundProperty, "Panel"); Res(tabBar, Border.BorderBrushProperty, "Line");
+            DockPanel.SetDock(tabBar, Dock.Top); root.Children.Add(tabBar);
+            // status bar
+            var status = BuildStatus(); DockPanel.SetDock(status, Dock.Bottom); root.Children.Add(status);
+            // results (find in files), then the find panel
+            var results = BuildResults(); DockPanel.SetDock(results, Dock.Bottom); root.Children.Add(results);
+            var find = BuildFind(); DockPanel.SetDock(find, Dock.Bottom); root.Children.Add(find);
+            // info bar
+            var ig = new DockPanel { Margin = new Thickness(12, 7, 8, 7) };
+            infoIcon = Icons.Make("circle-info", 15, Accent.Brush); infoIcon.Margin = new Thickness(0, 0, 10, 0); infoIcon.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(infoIcon, Dock.Left); ig.Children.Add(infoIcon);
+            DockPanel.SetDock(infoButtons, Dock.Right); ig.Children.Add(infoButtons);
+            ig.Children.Add(infoText);
+            infoBar.Child = ig; infoBar.BorderThickness = new Thickness(0, 0, 0, 1);
+            Res(infoBar, Border.BackgroundProperty, "PanelHi"); Res(infoBar, Border.BorderBrushProperty, "Line"); Res(infoText, TextBlock.ForegroundProperty, "Text");
+            DockPanel.SetDock(infoBar, Dock.Top); root.Children.Add(infoBar);
+            // editors
+            editorArea.ColumnDefinitions.Add(new ColumnDefinition());
+            editorArea.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
+            editorArea.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
+            Grid.SetColumn(Ed1, 0); editorArea.Children.Add(Ed1);
+            var splitter = new GridSplitter { Width = 4, HorizontalAlignment = HorizontalAlignment.Stretch, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
+            Grid.SetColumn(splitter, 1); editorArea.Children.Add(splitter);
+            Grid.SetColumn(Ed2, 2); editorArea.Children.Add(Ed2); Ed2.Visibility = Visibility.Collapsed;
+            Grid.SetColumnSpan(diffHost, 3); diffHost.Visibility = Visibility.Collapsed; editorArea.Children.Add(diffHost);
+            root.Children.Add(editorArea);
+            Content = root;
+        }
+
+        Border BuildStatus()
+        {
+            var dp = new DockPanel { Margin = new Thickness(8, 2, 6, 2) };
+            var right = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var b in new[] { stMode, stZoom, stIndent, stEol, stEnc, stLang }) right.Children.Insert(0, b);
+            DockPanel.SetDock(right, Dock.Right); dp.Children.Add(right);
+            stPos.VerticalAlignment = VerticalAlignment.Center; stPos.FontSize = 11.5; stPos.Margin = new Thickness(4, 0, 16, 0); Res(stPos, TextBlock.ForegroundProperty, "Text");
+            stMsg.VerticalAlignment = VerticalAlignment.Center; stMsg.FontSize = 11.5; stMsg.TextTrimming = TextTrimming.CharacterEllipsis; Res(stMsg, TextBlock.ForegroundProperty, "Muted");
+            DockPanel.SetDock(stPos, Dock.Left); dp.Children.Add(stPos); dp.Children.Add(stMsg);
+            stLang.Click += (o, e) => PopMenu(stLang, Languages.All.Select(l => Item(l.Name, () => SetLanguage(l), Active != null && Active.Doc.Lang == l)).ToArray());
+            stIndent.Click += (o, e) => PopMenu(stIndent, IndentItems());
+            stEnc.Click += (o, e) => PopMenu(stEnc, EncodingItems());
+            stEol.Click += (o, e) => PopMenu(stEol, Item("Convert to Windows (CRLF)", () => ConvertEol(Eol.CRLF), Active != null && Active.Doc.Eol == Eol.CRLF), Item("Convert to Unix (LF)", () => ConvertEol(Eol.LF), Active != null && Active.Doc.Eol == Eol.LF), Item("Convert to old Mac (CR)", () => ConvertEol(Eol.CR), Active != null && Active.Doc.Eol == Eol.CR));
+            stZoom.Click += (o, e) => SetZoom(1.0);
+            stMode.Click += (o, e) => { var v = ActiveView; v.Overwrite = !v.Overwrite; UpdateStatus(); };
+            var b2 = new Border { Child = dp, BorderThickness = new Thickness(0, 1, 0, 0) };
+            Res(b2, Border.BackgroundProperty, "Panel"); Res(b2, Border.BorderBrushProperty, "Line");
+            return b2;
+        }
+        void PopMenuBelow(FrameworkElement at, params MenuItem[] items) { PopMenu(at, PlacementMode.Bottom, items); }
+        void PopMenu(FrameworkElement at, params MenuItem[] items) { PopMenu(at, PlacementMode.Top, items); }
+        void PopMenu(FrameworkElement at, PlacementMode where, MenuItem[] items)
+        {
+            var cm = new ContextMenu { PlacementTarget = at, Placement = where };
+            foreach (var i in items) { if (i == null) cm.Items.Add(new Separator()); else cm.Items.Add(i); }
+            cm.IsOpen = true;
+        }
+        public static MenuItem Item(string header, Action a, bool check = false, string gesture = null)
+        {
+            var m = new MenuItem { Header = header, IsChecked = check, InputGestureText = gesture ?? "" };
+            if (a != null) m.Click += (o, e) => a();
+            return m;
+        }
+
+        void Wire(EditorHost h)
+        {
+            var v = h.View;
+            v.CaretMoved += () => { if (h == focusedHost || !Split) UpdateStatus(); };
+            v.GotKeyboardFocus += (o, e) => { focusedHost = h; UpdateStatus(); };
+            v.ZoomRequested += () => SetZoom(S.Zoom + v.ZoomDelta * 0.1);
+            v.ContextMenu = new ContextMenu();
+            v.MenuRequested += e => BuildEditorMenu(v);
+        }
+        void BuildEditorMenu(EditorView v)
+        {
+            var cm = v.ContextMenu; cm.Items.Clear();
+            foreach (var m in new[] { Item("Cut", v.Cut, false, "Ctrl+X"), Item("Copy", v.Copy, false, "Ctrl+C"), Item("Paste", v.Paste, false, "Ctrl+V"), null, Item("Select all", v.SelectAll, false, "Ctrl+A"),
+                Item("Toggle comment", v.ToggleComment, false, "Ctrl+Q"), Item("UPPER CASE", () => v.TransformSelections(s => s.ToUpperInvariant()), false, "Ctrl+Shift+U"), Item("lower case", () => v.TransformSelections(s => s.ToLowerInvariant()), false, "Ctrl+U") })
+            { if (m == null) cm.Items.Add(new Separator()); else cm.Items.Add(m); }
+        }
+
+        public EditorView ActiveView { get { return (Split && focusedHost == Ed2 ? Ed2 : Ed1).View; } }
+        IEnumerable<EditorView> Views { get { yield return Ed1.View; if (Split) yield return Ed2.View; } }
+
+        // ================================================================ start / tabs
+        public void Start(List<string> files)
+        {
+            Family.Serve("Notes", Command);
+            RestoreWindow();
+            if (S.RestoreSession) RestoreSession();
+            foreach (var f in files) OpenArg(f);
+            if (Tabs.Count == 0) NewTab();
+            Show();
+            backupTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(S.BackupSeconds) }; backupTimer.Tick += (o, e) => BackupNow(false); backupTimer.Start();
+            watchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) }; watchTimer.Tick += (o, e) => { if (IsActive) CheckDisk(); }; watchTimer.Start();
+            lookTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) }; lookTimer.Tick += (o, e) => ApplyLook(false); lookTimer.Start();
+            WriteStatus(true);
+            ShowCrashNote();
+            if (S.CheckUpdates && !Paths.TestMode) { DateTime last; if (!DateTime.TryParse(S.LastUpdateCheck, out last) || (DateTime.Now - last).TotalHours > 20) CheckForUpdate(false); }
+            ActiveView.Focus();
+        }
+        void RestoreWindow()
+        {
+            var sess = SessionData.Load(); if (sess == null) return;
+            Width = Math.Max(MinWidth, sess.Width); Height = Math.Max(MinHeight, sess.Height);
+            if (!double.IsNaN(sess.Left) && !double.IsNaN(sess.Top))
+            {
+                var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+                if (vs.Contains(new Point(sess.Left + 60, sess.Top + 20))) { WindowStartupLocation = WindowStartupLocation.Manual; Left = sess.Left; Top = sess.Top; }
+            }
+            if (sess.Maximized) WindowState = System.Windows.WindowState.Maximized;
+        }
+
+        public Tab NewTab()
+        {
+            var d = new Document { Untitled = NextUntitled(), Eol = Encodings.ParseEol(S.NewEol, Eol.CRLF), Encoding = Encodings.Parse(S.NewEncoding, Enc.Utf8), TabSize = S.TabSize, InsertSpaces = S.InsertSpaces };
+            return AddTab(d, true);
+        }
+        int NextUntitled() { int n = 1; while (Tabs.Any(t => t.Doc != null && t.Doc.FilePath == null && t.Doc.Untitled == n)) n++; return n; }
+
+        public Tab AddTab(Document d, bool activate)
+        {
+            // an empty, unchanged "new 1" is replaced by the first file opened
+            if (d.FilePath != null && Tabs.Count == 1 && Tabs[0].Doc != null && Tabs[0].Doc.FilePath == null && !Tabs[0].Doc.IsDirty && Tabs[0].Doc.Text.Length == 0 && Tabs[0].Diff == null)
+                CloseTab(Tabs[0], false);
+            var t = new Tab { Doc = d };
+            MakeHeader(t);
+            Tabs.Add(t); tabStrip.Children.Add(t.Header);
+            d.DirtyChanged += () => { UpdateHeader(t); if (t == Active) UpdateTitle(); WriteStatus(false); };
+            if (activate) Activate(t);
+            WriteStatus(false);
+            return t;
+        }
+        void MakeHeader(Tab t)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            dot.SetResourceReference(Border.BackgroundProperty, "AccentText");
+            var ic = Icons.Make(t.Diff != null ? "arrow-right-arrow-left" : "file-lines", 12, null); ic.Margin = new Thickness(0, 0, 8, 0); ic.VerticalAlignment = VerticalAlignment.Center;
+            ((System.Windows.Shapes.Path)ic).SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Muted");
+            var title = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12.5, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis };
+            var close = new Button { Content = "x", Tag = "icon", Padding = new Thickness(4), Margin = new Thickness(8, 0, 0, 0), Width = 20, Height = 20, ToolTip = "Close (Ctrl+W)", Focusable = false };
+            close.SetResourceReference(StyleProperty, "Flat"); close.Padding = new Thickness(5);
+            close.Click += (o, e) => { CloseTab(t, true); e.Handled = true; };
+            sp.Children.Add(dot); sp.Children.Add(ic); sp.Children.Add(title); sp.Children.Add(close);
+            var b = new Border { Child = sp, Padding = new Thickness(10, 5, 4, 5), Margin = new Thickness(0, 0, 2, 0), CornerRadius = new CornerRadius(8, 8, 0, 0), BorderThickness = new Thickness(0, 2, 0, 0), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            b.MouseLeftButtonDown += (o, e) => { Activate(t); e.Handled = true; };
+            b.MouseUp += (o, e) => { if (e.ChangedButton == MouseButton.Middle) { CloseTab(t, true); e.Handled = true; } };
+            b.ContextMenu = new ContextMenu();
+            b.ContextMenuOpening += (o, e) => TabMenu(t, b.ContextMenu);
+            t.Header = b; t.Title = title; t.Dot = dot; t.Close = close;
+            UpdateHeader(t);
+        }
+        void TabMenu(Tab t, ContextMenu cm)
+        {
+            cm.Items.Clear();
+            cm.Items.Add(Item("Close", () => CloseTab(t, true), false, "Ctrl+W"));
+            cm.Items.Add(Item("Close others", () => { foreach (var x in Tabs.Where(x => x != t).ToList()) if (!CloseTab(x, true)) break; }));
+            cm.Items.Add(Item("Close tabs to the right", () => { foreach (var x in Tabs.Skip(Tabs.IndexOf(t) + 1).ToList()) if (!CloseTab(x, true)) break; }));
+            if (t.Doc != null && t.Doc.FilePath != null)
+            {
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Item("Copy path", () => EditorView.Board.SetText(t.Doc.FilePath)));
+                cm.Items.Add(Item("Copy file name", () => EditorView.Board.SetText(Path.GetFileName(t.Doc.FilePath))));
+                cm.Items.Add(Item("Show in folder", () => { if (!SnapMode && !Paths.TestMode) try { Process.Start("explorer.exe", "/select,\"" + t.Doc.FilePath + "\""); } catch { } }));
+            }
+            if (Active != null && Active != t && t.Doc != null && Active.Doc != null && t.Diff == null && Active.Diff == null)
+            { cm.Items.Add(new Separator()); cm.Items.Add(Item("Compare with " + Active.Doc.Name, () => Compare(Active, t))); }
+        }
+        void UpdateHeader(Tab t)
+        {
+            bool act = t == Active;
+            t.Title.Text = t.Name;
+            t.Header.ToolTip = t.Doc != null && t.Doc.FilePath != null ? t.Doc.FilePath : t.Name;
+            t.Dot.Visibility = t.Doc != null && t.Doc.IsDirty && t.Diff == null ? Visibility.Visible : Visibility.Collapsed;
+            if (act) { t.Header.SetResourceReference(Border.BackgroundProperty, "Bg"); t.Header.SetResourceReference(Border.BorderBrushProperty, "AccentText"); t.Title.SetResourceReference(TextBlock.ForegroundProperty, "Text"); t.Title.FontWeight = FontWeights.SemiBold; }
+            else { t.Header.Background = Brushes.Transparent; t.Header.BorderBrush = Brushes.Transparent; t.Title.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); t.Title.FontWeight = FontWeights.Normal; }
+        }
+
+        public void Activate(Tab t)
+        {
+            if (t == null) return;
+            if (Active != null && Active != t && Active.Diff == null) { Active.S1 = Ed1.View.SaveState(); Active.S2 = Ed2.View.SaveState(); }
+            var old = Active; Active = t;
+            if (old != null) UpdateHeader(old);
+            UpdateHeader(t);
+            if (t.Diff != null)
+            {
+                diffHost.Content = t.Diff; diffHost.Visibility = Visibility.Visible; Ed1.Visibility = Visibility.Collapsed; Ed2.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                diffHost.Content = null; diffHost.Visibility = Visibility.Collapsed; Ed1.Visibility = Visibility.Visible; Ed2.Visibility = Split ? Visibility.Visible : Visibility.Collapsed;
+                Ed1.View.Document = t.Doc; Ed2.View.Document = t.Doc;
+                Ed1.View.LoadState(t.S1); Ed2.View.LoadState(t.S2 ?? t.S1);
+                foreach (var v in new[] { Ed1.View, Ed2.View }) ApplyView(v);
+                if (t.Doc.IsLarge && !t.AskedAboutDisk) ShowInfo("circle-info", t.Doc.Name + " is large (" + Size(t.Doc.Text.Length) + "): highlighting, word wrap and the minimap are off for it.", null);
+                else HideInfo();
+                if (IsLoaded) ActiveView.Focus();
+            }
+            t.Header.BringIntoView();
+            UpdateTitle(); UpdateStatus(); ApplyFindHighlight();
+            if (!SnapMode && t.Doc != null && t.Doc.FilePath != null && IsLoaded) CheckDisk();
+        }
+        void UpdateTitle()
+        {
+            if (Active == null) { Title = "Hallow Notes"; return; }
+            Title = (Active.Doc != null && Active.Doc.IsDirty && Active.Diff == null ? "* " : "") + Active.Name + " - Hallow Notes";
+        }
+
+        // closing with unsaved changes asks; false = cancelled
+        public bool CloseTab(Tab t, bool ask)
+        {
+            if (t.Diff == null && t.Doc.IsDirty && ask)
+            {
+                var r = MessageBox.Show(this, "Save changes to " + t.Doc.Name + "?", "Hallow Notes", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                if (r == MessageBoxResult.Cancel) return false;
+                if (r == MessageBoxResult.Yes && !Save(t, false)) return false;
+            }
+            int i = Tabs.IndexOf(t); if (i < 0) return true;
+            if (t.Doc != null && t.Doc.FilePath != null) closedFiles.Push(t.Doc.FilePath);
+            DropBackup(t.Doc);
+            Tabs.RemoveAt(i); tabStrip.Children.Remove(t.Header);
+            if (t == Active)
+            {
+                Active = null;
+                if (Tabs.Count == 0 && !exiting) { NewTab(); }
+                else if (Tabs.Count > 0) Activate(Tabs[Math.Min(i, Tabs.Count - 1)]);
+            }
+            SaveSessionSoon(); WriteStatus(false);
+            return true;
+        }
+        public void NextTab(int dir)
+        {
+            if (Tabs.Count < 2 || Active == null) return;
+            int i = (Tabs.IndexOf(Active) + dir + Tabs.Count) % Tabs.Count; Activate(Tabs[i]);
+        }
+
+        // ================================================================ files
+        public Tab FindTab(string path) { return Tabs.FirstOrDefault(t => t.Doc != null && t.Diff == null && t.Doc.FilePath != null && string.Equals(t.Doc.FilePath, path, StringComparison.OrdinalIgnoreCase)); }
+        // "path", "path:line", "path:line:col"
+        public string OpenArg(string arg)
+        {
+            string path; int line, col; Program.ParseFileArg(arg, out path, out line, out col);
+            return OpenFile(path, line, col, 0);
+        }
+        public string OpenFile(string path, int line, int col, int selLen)
+        {
+            try { path = Path.GetFullPath(path); } catch { return "That isn't a file path."; }
+            var t = FindTab(path);
+            if (t == null)
+            {
+                if (Directory.Exists(path)) return "That's a folder.";
+                if (!File.Exists(path))
+                {
+                    // like Notepad++: a new file with that name, created when you save
+                    var nd = new Document { FilePath = path, Lang = Languages.ForFile(path), Eol = Encodings.ParseEol(S.NewEol, Eol.CRLF), TabSize = S.TabSize, InsertSpaces = S.InsertSpaces };
+                    t = AddTab(nd, true); Msg("New file - it's created when you save.");
+                }
+                else
+                {
+                    Document d;
+                    try { d = Document.Open(path, null); }
+                    catch (Exception e) { ShowInfo("triangle-exclamation", "Couldn't open " + Path.GetFileName(path) + ": " + e.Message, null); return e.Message; }
+                    if (S.DetectIndent) d.DetectIndent(S.TabSize, S.InsertSpaces); else { d.TabSize = S.TabSize; d.InsertSpaces = S.InsertSpaces; }
+                    t = AddTab(d, true);
+                    Msg("Opened " + d.Name + " in " + Math.Round(d.LoadMs) + " ms" + (d.Binary ? " - it looks like a binary file (shown as Windows-1252)" : ""));
+                }
+                S.AddRecent(path); SaveSettingsSoon();
+            }
+            else Activate(t);
+            if (line > 0)
+            {
+                var v = ActiveView; var tx = t.Doc.Text;
+                int ln = Math.Min(tx.LineCount - 1, line - 1); int p = tx.LineStart(ln) + Math.Min(Math.Max(0, col - 1), tx.LineLength(ln));
+                if (selLen > 0) v.Select(p, Math.Min(tx.Length, p + selLen)); else v.SetCaret(p);
+                v.ScrollToLine(Math.Max(0, ln - v.VisibleRows / 3), 0); v.EnsureVisible(v.Caret);
+            }
+            SaveSessionSoon();
+            return null;
+        }
+        public void OpenDialog()
+        {
+            if (SnapMode) return;
+            var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = "Open", Filter = "All files (*.*)|*.*|Text (*.txt;*.log;*.md)|*.txt;*.log;*.md|Code|*.cs;*.js;*.ts;*.json;*.xml;*.html;*.css;*.py;*.ps1;*.bat;*.cmd;*.sql;*.lua;*.c;*.cpp;*.h;*.yml;*.yaml;*.ini" };
+            if (Active != null && Active.Doc != null && Active.Doc.FilePath != null) try { dlg.InitialDirectory = Path.GetDirectoryName(Active.Doc.FilePath); } catch { }
+            if (dlg.ShowDialog(this) == true) foreach (var f in dlg.FileNames) OpenFile(f, 0, 0, 0);
+        }
+        public bool Save(Tab t, bool saveAs)
+        {
+            if (t == null || t.Diff != null) return false;
+            var d = t.Doc; string path = d.FilePath;
+            if (saveAs || path == null)
+            {
+                if (SnapMode) return false;
+                var dlg = new Microsoft.Win32.SaveFileDialog { Title = saveAs ? "Save as" : "Save", FileName = d.FilePath != null ? Path.GetFileName(d.FilePath) : d.Name + ".txt", Filter = "All files (*.*)|*.*" };
+                if (d.FilePath != null) try { dlg.InitialDirectory = Path.GetDirectoryName(d.FilePath); } catch { }
+                if (dlg.ShowDialog(this) != true) return false;
+                path = dlg.FileName;
+            }
+            return SaveTo(t, path);
+        }
+        public bool SaveTo(Tab t, string path)
+        {
+            var d = t.Doc;
+            if (!Encodings.CanHold(d.Text.Snapshot(), d.Encoding))
+            {
+                if (SnapMode || MessageBox.Show(this, d.Name + " has characters Windows-1252 can't store - they'd be saved as '?'.\n\nSave as UTF-8 instead?", "Hallow Notes", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes) d.Encoding = Enc.Utf8;
+            }
+            try { d.Save(path); }
+            catch (Exception e) { ShowInfo("triangle-exclamation", "Couldn't save " + Path.GetFileName(path) + ": " + Crash.NoPaths(e.Message), null); return false; }
+            DropBackup(d); t.AskedAboutDisk = false;
+            UpdateHeader(t); UpdateTitle(); UpdateStatus(); S.AddRecent(d.FilePath); SaveSettingsSoon(); SaveSessionSoon();
+            Msg("Saved " + d.Name);
+            return true;
+        }
+        public void SaveAll() { foreach (var t in Tabs.ToList()) if (t.Diff == null && t.Doc.IsDirty) { Activate(t); if (!Save(t, false)) break; } }
+        void OnDrop(object o, DragEventArgs e)
+        {
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[]; if (files == null) return;
+            foreach (var f in files) if (File.Exists(f)) OpenFile(f, 0, 0, 0);
+            Activate(); e.Handled = true;
+        }
+        public void ReopenClosed() { while (closedFiles.Count > 0) { var p = closedFiles.Pop(); if (File.Exists(p)) { OpenFile(p, 0, 0, 0); return; } } }
+
+        // ---- the file changed on disk (checked every 2 s while the window is active, and when it's activated)
+        void CheckDisk()
+        {
+            var t = Active; if (t == null || t.Diff != null || t.Doc.FilePath == null || t.AskedAboutDisk) return;
+            var d = t.Doc;
+            if (d.MissingOnDisk())
+            {
+                if (d.DiskSize == 0 && d.DiskTime == default(DateTime)) return;   // never saved yet
+                t.AskedAboutDisk = true;
+                ShowInfo("triangle-exclamation", d.Name + " was deleted or moved on disk. Your text is still here.",
+                    new KeyValuePair<string, Action>("Keep it open", () => { d.MarkDirty(); HideInfo(); }), new KeyValuePair<string, Action>("Close", () => { HideInfo(); CloseTab(t, false); }));
+                return;
+            }
+            if (!d.ChangedOnDisk()) return;
+            t.AskedAboutDisk = true;
+            ShowInfo("arrows-rotate", d.Name + " changed on disk." + (d.IsDirty ? " You have unsaved changes - reloading drops them." : " Reload it?"),
+                new KeyValuePair<string, Action>("Reload", () => ReloadTab(t, null)),
+                new KeyValuePair<string, Action>("Keep mine", () => { d.Stamp(); t.AskedAboutDisk = false; d.MarkDirty(); HideInfo(); }));
+        }
+        public void ReloadTab(Tab t, Enc? force)
+        {
+            if (t == null || t.Diff != null || t.Doc.FilePath == null) return;
+            var v = ActiveView; int caret = v.Caret, top = v.TopLine;
+            try { t.Doc.Reload(force); }
+            catch (Exception e) { ShowInfo("triangle-exclamation", "Couldn't reload: " + Crash.NoPaths(e.Message), null); return; }
+            t.AskedAboutDisk = false; DropBackup(t.Doc); HideInfo();
+            foreach (var x in Views) { x.SetCaret(Math.Min(caret, t.Doc.Text.Length)); x.ScrollToLine(top, 0); }
+            UpdateHeader(t); UpdateStatus(); Msg("Reloaded " + t.Doc.Name);
+        }
+
+        // ================================================================ info bar, status
+        public void ShowInfo(string icon, string text, params KeyValuePair<string, Action>[] buttons)
+        {
+            infoText.Text = text;
+            var ip = infoIcon as System.Windows.Shapes.Path; if (ip != null) { ip.Data = Icons.Get(icon ?? "circle-info"); ip.Fill = Accent.Brush; }
+            infoButtons.Children.Clear();
+            if (buttons != null) foreach (var b in buttons) { var a = b.Value; var btn = Ui.Btn(b.Key, null, () => a()); btn.Margin = new Thickness(6, 0, 0, 0); infoButtons.Children.Add(btn); }
+            var x = Ui.IconBtn("x", "Close", HideInfo); x.SetResourceReference(StyleProperty, "Flat"); x.Tag = "icon"; x.Content = "Close"; x.Margin = new Thickness(6, 0, 0, 0); infoButtons.Children.Add(x);
+            infoBar.Visibility = Visibility.Visible;
+        }
+        public string InfoText { get { return infoBar.Visibility == Visibility.Visible ? infoText.Text : null; } }
+        public void HideInfo() { infoBar.Visibility = Visibility.Collapsed; }
+        public void Msg(string s)
+        {
+            stMsg.Text = s;
+            if (msgTimer == null) { msgTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) }; msgTimer.Tick += (o, e) => { msgTimer.Stop(); stMsg.Text = ""; }; }
+            msgTimer.Stop(); msgTimer.Start();
+        }
+        public static string Size(long chars) { return chars >= 1 << 20 ? (chars / 1048576.0).ToString("0.#") + " MB" : chars >= 1024 ? (chars / 1024.0).ToString("0.#") + " KB" : chars + " B"; }
+        public void UpdateStatus()
+        {
+            var t = Active; if (t == null) return;
+            if (t.Diff != null)
+            {
+                stPos.Text = t.Diff.Summary.Text;
+                foreach (var b in new[] { stLang, stIndent, stEnc, stEol, stMode }) b.Visibility = Visibility.Collapsed;
+                return;
+            }
+            foreach (var b in new[] { stLang, stIndent, stEnc, stEol, stMode }) b.Visibility = Visibility.Visible;
+            var v = ActiveView; var d = t.Doc;
+            int ln = v.CaretLine; int col = v.ColumnCells(v.Caret) + 1;
+            var sb = new StringBuilder();
+            sb.Append("Ln ").Append((ln + 1).ToString("N0")).Append(", Col ").Append(col);
+            int selChars = v.Sels.Sum(s => s.End - s.Start);
+            if (selChars > 0) sb.Append("   Sel ").Append(selChars.ToString("N0"));
+            if (v.Sels.Count > 1) sb.Append("   ").Append(v.Sels.Count).Append(" carets");
+            sb.Append("   ").Append(d.Text.LineCount.ToString("N0")).Append(" lines");
+            if (Macro.Recording) sb.Append("   ● Recording macro");
+            stPos.Text = sb.ToString();
+            stLang.Content = d.Lang != null ? d.Lang.Name : "Plain text";
+            stIndent.Content = (d.InsertSpaces ? "Spaces: " : "Tab size: ") + d.TabSize;
+            stEnc.Content = Encodings.Name(d.Encoding);
+            stEol.Content = Encodings.EolName(d.Eol);
+            stZoom.Content = Math.Round(S.Zoom * 100) + "%";
+            stMode.Content = v.Overwrite ? "OVR" : "INS";
+        }
+
+        // ================================================================ settings, look, zoom
+        public void ApplySettings()
+        {
+            foreach (var h in new[] { Ed1, Ed2 }) { ApplyView(h.View); }
+            UpdateStatus();
+        }
+        void ApplyView(EditorView v)
+        {
+            v.Zoom = S.Zoom; v.SetFont(S.FontFamily, S.FontSize);
+            v.Wrap = S.WordWrap; v.ShowWs = S.ShowWhitespace; v.ShowEol = S.ShowEol; v.LineNumbers = S.LineNumbers; v.HighlightLine = S.HighlightLine;
+            bool big = v.Document != null && v.Document.IsLarge;
+            foreach (var h in new[] { Ed1, Ed2 }) if (h.View == v) h.MinimapOn = S.Minimap && !big;
+            v.Invalidate();
+        }
+        public void SetZoom(double z)
+        {
+            S.Zoom = Math.Max(0.5, Math.Min(4, Math.Round(z, 2)));
+            foreach (var h in new[] { Ed1, Ed2 }) { h.View.Zoom = S.Zoom; h.View.SetFont(S.FontFamily, S.FontSize); }
+            UpdateStatus(); SaveSettingsSoon();
+        }
+        DispatcherTimer settingsSoon;
+        public void SaveSettingsSoon()
+        {
+            if (SnapMode) return;
+            if (settingsSoon == null) { settingsSoon = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) }; settingsSoon.Tick += (o, e) => { settingsSoon.Stop(); S.Save(); }; }
+            settingsSoon.Stop(); settingsSoon.Start();
+        }
+        public void ApplyLook(bool force)
+        {
+            var hex = Accent.Pick(S.UseHallowAccent); var light = Look.Resolve(S.Look, Accent.FilePath);
+            if (!force && hex == Accent.Hex && light == Look.IsLight) return;
+            Accent.Hex = hex; Look.IsLight = light;
+            Program.LoadTheme(Application.Current);
+            Look.TitleBars();
+            foreach (var t in Tabs) UpdateHeader(t);
+            foreach (var h in new[] { Ed1, Ed2 }) { h.View.Invalidate(); h.Map.InvalidateVisual(); }
+            if (Active != null && Active.Diff != null) { Active.Diff.L.Invalidate(); Active.Diff.R.Invalidate(); }
+            var ip = infoIcon as System.Windows.Shapes.Path; if (ip != null) ip.Fill = Accent.Brush;
+        }
+
+        // ================================================================ session + backups
+        static readonly object backupLock = new object();
+        public void BackupNow(bool sync)
+        {
+            if (SnapMode) return;
+            foreach (var t in Tabs.ToList())
+            {
+                if (t.Diff != null) continue;
+                var d = t.Doc;
+                if (!d.IsDirty) { DropBackup(d); continue; }
+                if (d.Text.Version == d.BackedUpVersion && d.BackupName != null && File.Exists(Path.Combine(Paths.Backup, d.BackupName))) continue;
+                if (!sync && d.IsLarge && (DateTime.UtcNow - d.LastBackup).TotalSeconds < 60) continue;   // a huge unsaved file: at most once a minute (and always on exit)
+                d.LastBackup = DateTime.UtcNow;
+                if (d.BackupName == null) d.BackupName = (d.FilePath != null ? SafeName(Path.GetFileName(d.FilePath)) : "new " + d.Untitled) + "@" + DateTime.Now.ToString("yyyy-MM-dd_HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".txt";
+                var snap = d.Text.Snapshot(); var file = Path.Combine(Paths.Backup, d.BackupName); int ver = d.Text.Version;
+                Action write = () =>
+                {
+                    lock (backupLock)
+                    {
+                        try
+                        {
+                            Paths.CheckWrite(file); Directory.CreateDirectory(Paths.Backup);
+                            var tmp = file + ".tmp";
+                            using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20)) Encodings.Write(snap, f, Enc.Utf8, false);
+                            if (File.Exists(file)) File.Replace(tmp, file, null); else File.Move(tmp, file);
+                            ui.BeginInvoke(new Action(() => { if (d.Text.Version == ver) d.BackedUpVersion = ver; }));
+                        }
+                        catch { }
+                    }
+                };
+                if (sync) { write(); d.BackedUpVersion = ver; } else ThreadPool.QueueUserWorkItem(_ => write());
+            }
+            SaveSession();
+        }
+        static string SafeName(string n) { foreach (var c in Path.GetInvalidFileNameChars()) n = n.Replace(c, '_'); return n; }
+        void DropBackup(Document d)
+        {
+            if (d == null || d.BackupName == null) return;
+            var f = Path.Combine(Paths.Backup, d.BackupName); d.BackupName = null; d.BackedUpVersion = -1;
+            lock (backupLock) { try { if (File.Exists(f) && (!Paths.TestMode || Paths.InTestDir(f))) File.Delete(f); } catch { } }
+        }
+        DispatcherTimer sessionSoon;
+        public void SaveSessionSoon()
+        {
+            if (SnapMode) return;
+            if (sessionSoon == null) { sessionSoon = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; sessionSoon.Tick += (o, e) => { sessionSoon.Stop(); SaveSession(); }; }
+            sessionSoon.Stop(); sessionSoon.Start();
+        }
+        public SessionData SessionNow()
+        {
+            if (Active != null && Active.Diff == null) { Active.S1 = Ed1.View.SaveState(); Active.S2 = Ed2.View.SaveState(); }
+            var sd = new SessionData { Split = Split };
+            var rb = WindowState == System.Windows.WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+            if (!rb.IsEmpty && rb.Width > 0) { sd.Left = rb.Left; sd.Top = rb.Top; sd.Width = rb.Width; sd.Height = rb.Height; }
+            sd.Maximized = WindowState == System.Windows.WindowState.Maximized;
+            foreach (var t in Tabs)
+            {
+                if (t.Diff != null) continue;
+                var d = t.Doc;
+                if (d.FilePath == null && !d.IsDirty && d.Text.Length == 0) continue;   // empty "new" tabs aren't kept
+                var st = t.S1;
+                var ts = new TabSession { Path = d.FilePath, Untitled = d.Untitled, Encoding = d.Encoding.ToString(), Eol = Encodings.EolName(d.Eol), Lang = d.Lang != null ? d.Lang.Name : null,
+                    TabSize = d.TabSize, InsertSpaces = d.InsertSpaces, Dirty = d.IsDirty, Backup = d.IsDirty ? d.BackupName : null, DiskTicks = d.DiskTime.Ticks, DiskSize = d.DiskSize };
+                if (st != null && st.Sels.Count > 0) { ts.Caret = st.Sels[st.Sels.Count - 1].Caret; ts.Anchor = st.Sels[st.Sels.Count - 1].Anchor; ts.Top = st.Top; }
+                if (t == Active) sd.Active = sd.Tabs.Count;
+                sd.Tabs.Add(ts);
+            }
+            return sd;
+        }
+        public void SaveSession()
+        {
+            if (SnapMode) return;
+            try { var sd = SessionNow(); if (!S.RestoreSession) { sd.Tabs.RemoveAll(x => x.Backup == null); } sd.Save(); } catch { }
+        }
+        public void RestoreSession()
+        {
+            var sd = SessionData.Load();
+            var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Tab activeTab = null;
+            if (sd != null)
+            {
+                for (int i = 0; i < sd.Tabs.Count; i++)
+                {
+                    var ts = sd.Tabs[i]; Document d = null;
+                    try
+                    {
+                        string bf = ts.Backup != null ? Path.Combine(Paths.Backup, ts.Backup) : null;
+                        if (bf != null && File.Exists(bf))
+                        {
+                            var l = Encodings.Load(bf, Enc.Utf8);
+                            d = new Document(new PieceTable(l.Buffer)) { FilePath = ts.Path, Untitled = ts.Untitled, BackupName = ts.Backup };
+                            d.Encoding = Encodings.Parse(ts.Encoding, Enc.Utf8); d.Eol = Encodings.ParseEol(ts.Eol, Eol.CRLF); d.CrOnly = d.Eol == Eol.CR;
+                            d.Lang = Languages.ByName(ts.Lang) ?? Languages.ForFile(ts.Path);
+                            d.DiskTime = new DateTime(ts.DiskTicks, DateTimeKind.Utc); d.DiskSize = ts.DiskSize;
+                            d.MarkDirty(); d.BackedUpVersion = d.Text.Version;
+                            known.Add(ts.Backup);
+                        }
+                        else if (ts.Path != null && File.Exists(ts.Path))
+                        {
+                            d = Document.Open(ts.Path, null);
+                            var enc = Encodings.Parse(ts.Encoding, d.Encoding);
+                            if (enc != d.Encoding) { try { d.Reload(enc); } catch { } }
+                            var lang = Languages.ByName(ts.Lang); if (lang != null && lang != d.Lang) { d.Lang = lang; d.Lex.Reset(); }
+                        }
+                    }
+                    catch { d = null; }
+                    if (d == null) continue;
+                    d.TabSize = ts.TabSize > 0 ? ts.TabSize : S.TabSize; d.InsertSpaces = ts.TabSize > 0 ? ts.InsertSpaces : S.InsertSpaces;
+                    var t = AddTab(d, false);
+                    int c = Math.Min(ts.Caret, d.Text.Length), a = Math.Min(ts.Anchor, d.Text.Length);
+                    t.S1 = new ViewState { Sels = new List<Sel> { new Sel(a, c) }, Top = Math.Min(ts.Top, d.Text.LineCount - 1) };
+                    if (i == sd.Active) activeTab = t;
+                }
+                if (sd.Split) SetSplit(true);
+            }
+            // unsaved text whose tab never made it into a session (the app was stopped between a backup and the session write)
+            try
+            {
+                if (Directory.Exists(Paths.Backup))
+                    foreach (var f in Directory.GetFiles(Paths.Backup, "*.txt").OrderBy(x => x))
+                    {
+                        var name = Path.GetFileName(f); if (known.Contains(name)) continue;
+                        var l = Encodings.Load(f, Enc.Utf8);
+                        var d = new Document(new PieceTable(l.Buffer)) { Untitled = NextUntitled(), BackupName = name, Eol = l.Eol };
+                        d.MarkDirty(); d.BackedUpVersion = d.Text.Version;
+                        AddTab(d, false);
+                        Msg("Recovered unsaved text from a backup.");
+                    }
+            }
+            catch { }
+            if (Tabs.Count > 0) Activate(activeTab ?? Tabs[0]);
+        }
+
+        void OnClosing(object o, System.ComponentModel.CancelEventArgs e)
+        {
+            if (exiting) return;
+            if (!S.RestoreSession)
+            {
+                foreach (var t in Tabs.ToList()) if (t.Diff == null && t.Doc.IsDirty) { Activate(t); if (!CloseTab(t, true)) { e.Cancel = true; return; } }
+            }
+            Quit();
+        }
+        public void Quit()
+        {
+            if (exiting) return;
+            exiting = true;
+            try { if (S.RestoreSession) BackupNow(true); else SaveSession(); S.Save(); } catch { }
+            Family.Stopping = true;
+            try { WriteStatusNow(false); } catch { }
+            foreach (var tm in new[] { backupTimer, watchTimer, lookTimer, statusSoon, msgTimer, sessionSoon, settingsSoon }) if (tm != null) tm.Stop();
+            if (ExitOnQuit) Application.Current.Shutdown();
+        }
+
+        void ShowCrashNote()
+        {
+            var f = Crash.Files().FirstOrDefault(); if (f == null || f.Name == S.LastCrashShown) return;
+            S.LastCrashShown = f.Name; S.Save();
+            if (f.LastWriteTime < DateTime.Now.AddDays(-30)) return;
+            ShowInfo("triangle-exclamation", "Hallow Notes closed unexpectedly last time. Unsaved text was kept in the backup folder, and a crash report was saved on this PC (Settings > About). Nothing was sent anywhere.", null);
+        }
+    }
+}

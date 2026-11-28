@@ -1,0 +1,8 @@
+# build output
+HallowNotes.exe
+HallowNotes.exe.config
+tests/NotesTests.exe
+tests/NotesTests.exe.config
+snaps/
+package/HallowNotes.exe
+package/HallowNotes.exe.config

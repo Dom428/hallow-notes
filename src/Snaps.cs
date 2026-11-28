@@ -1,0 +1,162 @@
+// Hallow Notes - "--snap <folder>": the main views drawn to PNGs in dark and light from made-up text only (nothing is read from or
+// written to disk except the PNGs, no pipe, no settings, a fake clipboard): code with highlighting and dirty tabs, find / replace,
+// find in files results, compare, split view, settings, and one picture per language (dark).
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace HallowNotes
+{
+    public static class Snaps
+    {
+        const string Root = @"C:\Users\you\Projects\Lantern\";
+        public static void All(Application app, string dir)
+        {
+            Directory.CreateDirectory(dir);
+            EditorView.Board = new FakeClip();
+            foreach (var light in new[] { false, true })
+            {
+                Look.IsLight = light; Accent.Hex = Accent.Own; Program.LoadTheme(app);
+                var look = light ? "light" : "dark";
+                foreach (var wide in new[] { 1280, 900 })
+                {
+                    double h = wide == 1280 ? 800 : 620; var tag = look + "-" + wide;
+                    var w = Seeded(false);
+                    Save(w, Path.Combine(dir, "code-" + tag + ".png"), wide, h);
+                    // find / replace with matches marked
+                    w = Seeded(false);
+                    w.ShowFind("replace"); w.SetFindOptions("lantern", false, true, false); w.SetReplace("Lamp");
+                    var v = w.ActiveView; v.SetCaret(0); w.FindNext(true); w.FindNext(true);
+                    Save(w, Path.Combine(dir, "find-" + tag + ".png"), wide, h);
+                    // find in files results
+                    w = Seeded(false);
+                    w.ShowFind("files"); w.SetFindOptions("TODO", true, false, false);
+                    w.ShowResults(FakeResults(), "TODO", Root, null);
+                    Save(w, Path.Combine(dir, "find-in-files-" + tag + ".png"), wide, h);
+                    // compare
+                    w = Seeded(false);
+                    var a = new Document(Sample.CsOld) { FilePath = Root + "Program.v1.cs" }; var b = new Document(Sample.Cs) { FilePath = Root + "Program.cs" };
+                    w.Compare(w.AddTab(a, false), w.AddTab(b, false));
+                    Save(w, Path.Combine(dir, "compare-" + tag + ".png"), wide, h);
+                    // split view, whitespace shown, the "changed on disk" bar
+                    w = Seeded(true);
+                    w.S.ShowWhitespace = true; w.S.ShowEol = true; w.ApplySettings();
+                    w.Activate(w.Tabs[1]); w.SetSplit(true); w.Ed2.View.ScrollToLine(14, 0);
+                    w.ShowInfo("arrows-rotate", "notes.md changed on disk. Reload it?", new KeyValuePair<string, Action>("Reload", null), new KeyValuePair<string, Action>("Keep mine", null));
+                    Save(w, Path.Combine(dir, "split-" + tag + ".png"), wide, h);
+                }
+                // settings
+                var sw0 = Seeded(false);
+                foreach (var page in new[] { "general", "editor", "session", "assoc", "about" })
+                {
+                    var s = new SettingsWindow(sw0); s.Go(page);
+                    Save(s, Path.Combine(dir, "settings-" + page + "-" + look + ".png"), 820, 620);
+                }
+            }
+            // one per language (dark)
+            Look.IsLight = false; Program.LoadTheme(app);
+            foreach (var kv in Sample.ByLanguage)
+            {
+                var w = new MainWindow(new NotesSettings(), true);
+                var d = new Document(kv.Value) { FilePath = Root + kv.Key }; d.Lang = Languages.ForFile(kv.Key); d.Stamp();
+                w.AddTab(d, true);
+                Save(w, Path.Combine(dir, "lang-" + Path.GetExtension(kv.Key).TrimStart('.') + ".png"), 900, 520);
+            }
+            app.Shutdown();
+        }
+
+        public static MainWindow Seeded(bool minimap)
+        {
+            var s = new NotesSettings { Minimap = !minimap };
+            var w = new MainWindow(s, true);
+            var cs = new Document(Sample.Cs) { FilePath = Root + "src\\Program.cs", Lang = Languages.ForFile("x.cs") };
+            var md = new Document(Sample.Md) { FilePath = Root + "notes.md", Lang = Languages.ForFile("x.md"), Eol = Eol.LF };
+            var js = new Document(Sample.Json) { FilePath = Root + "appsettings.json", Lang = Languages.ForFile("x.json") };
+            var ps = new Document(Sample.Ps) { FilePath = Root + "build.ps1", Lang = Languages.ForFile("x.ps1") };
+            var nw = new Document("Remember: lantern colours for the dark theme\r\n") { Untitled = 1 };
+            foreach (var d in new[] { cs, md, js, ps, nw }) w.AddTab(d, false);
+            cs.Insert(cs.Text.Length, "\r\n"); cs.Delete(cs.Text.Length - 2, 2); cs.Insert(0, ""); cs.MarkDirty();   // dirty dots
+            js.MarkDirty(); nw.MarkDirty();
+            w.Activate(w.Tabs[0]);
+            var v = w.ActiveView;
+            int p = cs.Text.LineStart(11) + 8; v.SetCaret(p); v.ScrollToLine(0, 0);
+            return w;
+        }
+        static FifResult FakeResults()
+        {
+            var r = new FifResult { Files = 214, FilesWithHits = 4, Via = "Hallow Find index", Ms = 86 };
+            Action<string, int, int, string> add = (f, l, c, t) => r.Hits.Add(new FifHit { File = Root + f, Line = l, Col = c, Len = 4, Text = t });
+            add("src\\Program.cs", 18, 15, "            // TODO: let the user pick the glow colour");
+            add("src\\Program.cs", 41, 11, "        // TODO: dim when the battery is low");
+            add("src\\Render\\Glow.cs", 7, 7, "    // TODO: cache the brushes");
+            add("src\\Render\\Glow.cs", 63, 19, "            return TODO_DEFAULT; // placeholder");
+            add("docs\\notes.md", 3, 2, "- TODO write the README");
+            add("build.ps1", 12, 2, "# TODO sign the exe");
+            return r;
+        }
+
+        // lays the window out at the size asked, draws the editors right away (they normally draw on the next frame), saves a PNG
+        public static void Save(Window win, string path, double width, double height)
+        {
+            var c = win.Content as UIElement; win.Content = null;
+            var host = new Border { Background = win.Background, Child = c, Width = width, Height = height };
+            TextElement.SetForeground(host, win.Foreground); TextElement.SetFontFamily(host, win.FontFamily); TextElement.SetFontSize(host, win.FontSize);
+            host.Measure(new Size(width, height)); host.Arrange(new Rect(0, 0, width, height)); host.UpdateLayout();
+            for (int pass = 0; pass < 2; pass++)
+            {
+                foreach (var ev in Find<EditorView>(host)) ev.RenderNow();
+                foreach (var m in Find<Minimap>(host)) m.InvalidateVisual();
+                host.UpdateLayout();
+            }
+            var bmp = new RenderTargetBitmap((int)Math.Ceiling(width), (int)Math.Ceiling(height), 96, 96, PixelFormats.Pbgra32);
+            bmp.Render(host);
+            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(bmp));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            using (var f = File.Create(path)) enc.Save(f);
+            host.Child = null; win.Content = c;
+        }
+        public static IEnumerable<T> Find<T>(DependencyObject root) where T : DependencyObject
+        {
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                var ch = VisualTreeHelper.GetChild(root, i);
+                if (ch is T) yield return (T)ch;
+                foreach (var x in Find<T>(ch)) yield return x;
+            }
+        }
+    }
+
+    // made-up sample text (snapshots and tests)
+    public static class Sample
+    {
+        public const string Cs = "// Lantern - a tiny desk lamp controller\r\nusing System;\r\nusing System.Collections.Generic;\r\n\r\nnamespace Lantern\r\n{\r\n    /// <summary>One lamp on the desk.</summary>\r\n    public sealed class Lamp\r\n    {\r\n        public string Name { get; set; }\r\n        public int Brightness = 80;   // percent\r\n        readonly List<string> log = new List<string>();\r\n\r\n#if DEBUG\r\n        const bool Verbose = true;\r\n#endif\r\n        public void Glow(double hours)\r\n        {\r\n            // TODO: let the user pick the glow colour\r\n            var colour = hours > 2.5 ? \"warm amber\" : @\"cool\\white\";\r\n            for (int i = 0; i < 3; i++)\r\n            {\r\n                log.Add($\"{Name}: {colour} #{i}\");\r\n            }\r\n            Console.WriteLine(\"Lantern glowing at \" + Brightness + \"%\");\r\n        }\r\n\r\n        /* Dim the lantern slowly,\r\n           one step a second. */\r\n        public async System.Threading.Tasks.Task Dim(int to)\r\n        {\r\n            while (Brightness > to) { Brightness -= 5; await System.Threading.Tasks.Task.Delay(1000); }\r\n        }\r\n    }\r\n\r\n    static class Program\r\n    {\r\n        static void Main(string[] args)\r\n        {\r\n            var lamp = new Lamp { Name = \"Desk lantern\" };\r\n            lamp.Glow(args.Length > 0 ? double.Parse(args[0]) : 3.0);\r\n        }\r\n    }\r\n}\r\n";
+        public static string CsOld { get { return Cs.Replace("        public int Brightness = 80;   // percent\r\n", "        public int Brightness = 60;\r\n").Replace("            // TODO: let the user pick the glow colour\r\n", "").Replace("        /* Dim the lantern slowly,\r\n           one step a second. */\r\n", "        // Dim the lantern\r\n").Replace("Desk lantern", "Lantern"); } }
+        public const string Md = "# Lantern notes\n\nA **tiny** lamp controller with a *warm* glow.\n\n## To do\n\n- Write the `README`\n- Pick colours: [palette](https://example.com/palette)\n1. Measure power draw\n\n> Keep it simple.\n\n```powershell\n.\\build.ps1 -Tests\n```\n\nThe lantern glows amber after dark,\nand white during the day.\n\tA tab-indented line.\nTrailing spaces here   \n";
+        public const string Json = "{\r\n  \"name\": \"lantern\",\r\n  \"version\": \"1.4.2\",\r\n  \"brightness\": 80,\r\n  \"night\": { \"from\": \"21:00\", \"to\": \"07:00\", \"warm\": true },\r\n  \"colours\": [\"#FFB060\", \"#FFFFFF\", null],\r\n  \"ratio\": 0.75e1\r\n}\r\n";
+        public const string Ps = "# Build the lantern firmware\r\nparam([switch]$Tests, [string]$Out = \"bin\")\r\n$ErrorActionPreference = 'Stop'\r\n<# Multi-line\r\n   comment #>\r\nfunction Build-Lantern {\r\n    $files = Get-ChildItem -Path src -Filter *.cs -Recurse\r\n    if ($files.Count -eq 0 -and -not $Tests) { throw \"nothing to build\" }\r\n    Write-Host \"Building $($files.Count) files into $Out\"\r\n}\r\n$notes = @\"\r\nhere-string line\r\n\"@\r\nBuild-Lantern\r\n";
+        public static readonly Dictionary<string, string> ByLanguage = new Dictionary<string, string> {
+            { "Program.cs", Cs },
+            { "app.ts", "import { Lamp } from './lamp';\n// a lantern in TypeScript\ninterface Glow { colour: string; level?: number }\nexport async function glow(l: Lamp, g: Glow): Promise<void> {\n  const msg = `glowing ${g.colour} at ${g.level ?? 80}%`;\n  /* block\n     comment */\n  if (l.on && g.level > 0.5) { console.log(msg, 'single', \"double\"); }\n  return undefined;\n}\n@Component({ selector: 'lamp' })\nclass View { private n = 0x1F; }\n" },
+            { "config.json", Json },
+            { "page.html", "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\"/>\n  <!-- a comment\n       over two lines -->\n  <title>Lantern &amp; lamp</title>\n</head>\n<body class='main' data-x=\"1\">\n  <p id=\"intro\">Hello <b>lantern</b></p>\n  <![CDATA[ raw <text> ]]>\n</body>\n</html>\n" },
+            { "site.css", "/* lantern styles */\n@media (max-width: 600px) {\n  body.dark > .lamp:hover, #main {\n    color: #FFB060;\n    margin: 0 auto 12px -4px;\n    background: url(\"glow.png\") no-repeat;\n    font-weight: bold !important;\n    width: calc(100% - 2em);\n  }\n}\n" },
+            { "tool.py", "#!/usr/bin/env python3\n\"\"\"Lantern helper.\n\nMulti-line docstring.\"\"\"\nimport os\n\n@dataclass\nclass Lamp:\n    name: str = 'desk'\n    def glow(self, hours: float) -> str:\n        if hours > 2.5 and not self.off:\n            return f\"warm {hours:.1f}\"  # comment\n        return None\n\nprint(len([1, 2, 3]), 0x10, 3.14e-2)\n" },
+            { "build.ps1", Ps },
+            { "run.bat", "@echo off\r\nREM Lantern launcher\r\n:: another comment\r\nsetlocal enabledelayedexpansion\r\nset LEVEL=80\r\nif \"%1\"==\"\" goto :usage\r\nfor %%f in (*.txt) do echo %%f !LEVEL!\r\ncall lantern.exe /level %LEVEL% > nul\r\n:usage\r\necho Usage: run.bat level\r\nexit /b 1\r\n" },
+            { "query.sql", "-- lanterns that glow\nSELECT l.name, COUNT(*) AS glows, MAX(g.level)\nFROM lamps l\nINNER JOIN glows g ON g.lamp_id = l.id\nWHERE l.colour = 'amber' AND g.level > 50 /* bright */\nGROUP BY l.name\nORDER BY glows DESC;\nCREATE TABLE lamps (id INT PRIMARY KEY, name NVARCHAR(40) NOT NULL);\n" },
+            { "README.md", Md },
+            { "lantern.ini", "; Lantern settings\n[display]\nbrightness = 80\ncolour=\"amber\"\nnight_mode = true\n\n# another comment\n[power]\nmax_watts = 4.5 ; inline comment\n" },
+            { "deploy.yml", "# lantern deploy\n---\nname: Lantern build\non: [push]\njobs:\n  build:\n    runs-on: windows-latest\n    steps:\n      - name: \"Build\"\n        run: ./build.ps1 -Tests\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n          lfs: false\n    anchors: &defaults\n      retries: 3\n" },
+            { "glow.lua", "-- lantern glow\nlocal Lamp = {}\n--[[ block\n     comment ]]\nfunction Lamp.glow(self, hours)\n  local s = [[multi\nline]]\n  if hours > 2.5 and not self.off then\n    print(\"warm\", 'amber', 0x1F)\n  end\n  return nil\nend\n" },
+            { "lamp.c", "#include <stdio.h>\n#define LEVEL 80\n/* a lantern in C */\ntypedef struct { int level; const char *name; } lamp_t;\n\nstatic int glow(lamp_t *l, double hours) {\n    // comment\n    if (hours > 2.5 && l->level != 0) {\n        printf(\"glowing %s at %d%%\\n\", l->name, l->level);\n    }\n    return sizeof(lamp_t) + 0x10;\n}\n" },
+            { "notes.txt", "Plain text has no colours.\nTabs\tand spaces   are kept.\n" },
+        };
+    }
+}

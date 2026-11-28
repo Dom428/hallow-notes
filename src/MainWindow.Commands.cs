@@ -1,0 +1,751 @@
+// Hallow Notes - the window's commands: the menu bar and shortcuts, find / replace / find in files, go to line, the text tools,
+// compare, macros, split view, language / encoding / line endings / indentation, the family pipe and status.json, updates.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace HallowNotes
+{
+    public class ResRow
+    {
+        public string File { get; set; }
+        public int Line { get; set; }
+        public int Col { get; set; }
+        public int Len { get; set; }
+        public string Display { get; set; }
+        public FontWeight Weight { get; set; }
+        public bool IsFile { get; set; }
+    }
+
+    public partial class MainWindow
+    {
+        // ================================================================ menu
+        Menu BuildMenu()
+        {
+            var m = new Menu { VerticalAlignment = VerticalAlignment.Center };
+            Func<string, MenuItem[], MenuItem> top = (h, items) => { var mi = new MenuItem { Header = h }; foreach (var i in items) { if (i == null) mi.Items.Add(new Separator()); else mi.Items.Add(i); } m.Items.Add(mi); return mi; };
+            var recent = new MenuItem { Header = "Recent files" };
+            recent.SubmenuOpened += (o, e) => { if (e.OriginalSource != recent) return; FillRecent(recent); };
+            recent.Items.Add(new MenuItem { Header = "(none)", IsEnabled = false });
+            top("_File", new[] {
+                Item("New", () => NewTab(), false, "Ctrl+N"), Item("Open...", OpenDialog, false, "Ctrl+O"), recent, Item("Reopen closed tab", ReopenClosed, false, "Ctrl+Shift+T"), null,
+                Item("Save", () => Save(Active, false), false, "Ctrl+S"), Item("Save as...", () => Save(Active, true), false, "Ctrl+Shift+S"), Item("Save all", SaveAll), null,
+                Item("Reload from disk", () => ReloadTab(Active, null)), Item("Close tab", () => { if (Active != null) CloseTab(Active, true); }, false, "Ctrl+W"), Item("Close all", () => { foreach (var t in Tabs.ToList()) if (!CloseTab(t, true)) break; }), null,
+                Item("Exit", () => Close(), false, "Alt+F4") });
+            Func<Action<EditorView>, Action> V = a => () => { if (Active != null && Active.Diff == null) a(ActiveView); };
+            var sort = new MenuItem { Header = "Sort lines" };
+            foreach (var x in new[] { Item("Ascending", V(v => SortLines(v, false, false, false))), Item("Descending", V(v => SortLines(v, true, false, false))), Item("Ascending, ignoring case", V(v => SortLines(v, false, true, false))), Item("Numbers (ascending)", V(v => SortLines(v, false, false, true))) }) sort.Items.Add(x);
+            var caseMenu = new MenuItem { Header = "Convert case" };
+            foreach (var x in new[] { Item("UPPER CASE", V(v => v.TransformSelections(s => s.ToUpperInvariant())), false, "Ctrl+Shift+U"), Item("lower case", V(v => v.TransformSelections(s => s.ToLowerInvariant())), false, "Ctrl+U"), Item("Title Case", V(v => v.TransformSelections(TextTools.TitleCase))) }) caseMenu.Items.Add(x);
+            top("_Edit", new[] {
+                Item("Undo", V(v => v.Undo()), false, "Ctrl+Z"), Item("Redo", V(v => v.Redo()), false, "Ctrl+Y"), null,
+                Item("Cut", V(v => v.Cut()), false, "Ctrl+X"), Item("Copy", V(v => v.Copy()), false, "Ctrl+C"), Item("Paste", V(v => v.Paste()), false, "Ctrl+V"), Item("Select all", V(v => v.SelectAll()), false, "Ctrl+A"), null,
+                Item("Duplicate line", V(v => v.DuplicateLines()), false, "Ctrl+D"), Item("Delete line", V(v => v.DeleteLines()), false, "Ctrl+L"), Item("Move line up", V(v => v.MoveLines(true)), false, "Ctrl+Shift+Up"), Item("Move line down", V(v => v.MoveLines(false)), false, "Ctrl+Shift+Down"),
+                Item("Join lines", V(v => v.JoinLines()), false, "Ctrl+J"), Item("Toggle comment", V(v => v.ToggleComment()), false, "Ctrl+Q"), null,
+                caseMenu, sort, Item("Remove duplicate lines", V(v => Transform(v, s => TextTools.RemoveDuplicates(s, v.Document.EolText, false), true))), Item("Remove consecutive duplicate lines", V(v => Transform(v, s => TextTools.RemoveDuplicates(s, v.Document.EolText, true), true))),
+                Item("Trim trailing spaces", V(v => Transform(v, TextTools.TrimTrailing, true))), null,
+                Item("Add next occurrence", V(v => v.AddNextOccurrence()), false, "Ctrl+Shift+D"), Item("Add caret above", V(v => v.HandleKey(Key.Up, ModifierKeys.Control | ModifierKeys.Alt)), false, "Ctrl+Alt+Up"), Item("Add caret below", V(v => v.HandleKey(Key.Down, ModifierKeys.Control | ModifierKeys.Alt)), false, "Ctrl+Alt+Down"),
+                Item("Column selection: Alt+drag or Alt+Shift+arrows", null) });
+            top("_Search", new[] {
+                Item("Find...", () => ShowFind("find"), false, "Ctrl+F"), Item("Replace...", () => ShowFind("replace"), false, "Ctrl+H"), Item("Find in files...", () => ShowFind("files"), false, "Ctrl+Shift+F"), null,
+                Item("Find next", () => FindNext(true), false, "F3"), Item("Find previous", () => FindNext(false), false, "Shift+F3"), null,
+                Item("Go to line...", ShowGoTo, false, "Ctrl+G"), Item("Go to matching bracket", V(v => v.HandleKey(Key.B, ModifierKeys.Control)), false, "Ctrl+B") });
+            var view = top("_View", new MenuItem[0]);
+            view.SubmenuOpened += (o, e) => { if (e.OriginalSource == view) FillView(view); };
+            FillView(view);
+            var enc = top("En_coding", new MenuItem[0]);
+            enc.SubmenuOpened += (o, e) => { if (e.OriginalSource != enc) return; enc.Items.Clear(); foreach (var i in EncodingItems()) { if (i == null) enc.Items.Add(new Separator()); else enc.Items.Add(i); } };
+            enc.Items.Add(new MenuItem { Header = "..." });
+            var lang = top("_Language", new MenuItem[0]);
+            lang.SubmenuOpened += (o, e) => { if (e.OriginalSource != lang) return; lang.Items.Clear(); foreach (var l in Languages.All) { var ll = l; lang.Items.Add(Item(l.Name, () => SetLanguage(ll), Active != null && Active.Doc != null && Active.Doc.Lang == l)); } };
+            lang.Items.Add(new MenuItem { Header = "..." });
+            var cmp = new MenuItem { Header = "Compare with" };
+            cmp.SubmenuOpened += (o, e) =>
+            {
+                if (e.OriginalSource != cmp) return; cmp.Items.Clear();
+                if (Active != null && Active.Doc != null && Active.Doc.FilePath != null && File.Exists(Active.Doc.FilePath)) cmp.Items.Add(Item("The saved file on disk", CompareWithDisk));
+                foreach (var t in Tabs.Where(x => x != Active && x.Diff == null)) { var tt = t; cmp.Items.Add(Item(t.Doc.Name, () => Compare(Active, tt))); }
+                if (cmp.Items.Count == 0) cmp.Items.Add(new MenuItem { Header = "Open another file first", IsEnabled = false });
+            };
+            cmp.Items.Add(new MenuItem { Header = "..." });
+            var hashes = new MenuItem { Header = "Hash of the selection" };
+            hashes.Items.Add(Item("SHA-256", () => ShowHash("SHA-256"))); hashes.Items.Add(Item("MD5", () => ShowHash("MD5")));
+            var codec = new MenuItem { Header = "Encode / decode" };
+            foreach (var x in new[] { Item("Base64 encode", V(v => Transform(v, TextTools.Base64Encode, false))), Item("Base64 decode", V(v => Transform(v, TextTools.Base64Decode, false))), Item("URL encode", V(v => Transform(v, TextTools.UrlEncode, false))), Item("URL decode", V(v => Transform(v, TextTools.UrlDecode, false))) }) codec.Items.Add(x);
+            top("_Tools", new[] {
+                Item("Format JSON", V(v => Transform(v, s => TextTools.JsonFormat(s, v.Document.IndentUnit, false).Replace("\n", v.Document.EolText), false)), false, "Ctrl+Alt+Shift+J"), Item("Minify JSON", V(v => Transform(v, s => TextTools.JsonFormat(s, "", true), false))),
+                Item("Format XML", V(v => Transform(v, s => TextTools.XmlFormat(s, v.Document.IndentUnit, false).Replace("\n", v.Document.EolText), false))), Item("Minify XML", V(v => Transform(v, s => TextTools.XmlFormat(s, "", true), false))), null,
+                codec, hashes, null, cmp });
+            top("_Macro", new[] {
+                Item("Start / stop recording", ToggleRecord, false, "Ctrl+Shift+R"), Item("Play", () => PlayMacro(1), false, "Ctrl+Shift+P"), Item("Play until the end of the file", () => { if (Active != null && Active.Diff == null) { int n = Macro.PlayToEnd(ActiveView, 100000); Msg("Played the macro " + n + " times."); } }), Item("Play several times...", () => AskNumber("Play the macro how many times?", n => PlayMacro(n))) });
+            top("_Settings", new[] { Item("Settings...", () => OpenSettings(null)), Item("Open text files with Hallow Notes (how to)", () => OpenSettings("assoc")) });
+            top("_Help", new[] { Item("Keyboard shortcuts", ShowShortcuts, false, "F1"), Item("Check for updates", () => { CheckForUpdate(true); OpenSettings("about"); }), Item("About Hallow Notes", () => OpenSettings("about")) });
+            return m;
+        }
+        void FillRecent(MenuItem recent)
+        {
+            recent.Items.Clear();
+            foreach (var p in S.Recent.Take(15)) { var pp = p; recent.Items.Add(Item(p, () => OpenFile(pp, 0, 0, 0))); }
+            if (S.Recent.Count == 0) recent.Items.Add(new MenuItem { Header = "(none)", IsEnabled = false });
+            else { recent.Items.Add(new Separator()); recent.Items.Add(Item("Clear the list", () => { S.Recent.Clear(); SaveSettingsSoon(); })); }
+        }
+        void FillView(MenuItem view)
+        {
+            view.Items.Clear();
+            Action<string, bool, Action<bool>, string> sw = (h, on, set, g) => view.Items.Add(Item(h, () => { set(!on); ApplySettings(); SaveSettingsSoon(); }, on, g));
+            sw("Word wrap", S.WordWrap, b => S.WordWrap = b, "Alt+Z");
+            sw("Show spaces and tabs", S.ShowWhitespace, b => S.ShowWhitespace = b, null);
+            sw("Show line endings", S.ShowEol, b => S.ShowEol = b, null);
+            sw("Line numbers", S.LineNumbers, b => S.LineNumbers = b, null);
+            sw("Highlight the current line", S.HighlightLine, b => S.HighlightLine = b, null);
+            sw("Minimap", S.Minimap, b => S.Minimap = b, null);
+            view.Items.Add(new Separator());
+            view.Items.Add(Item("Split view (same file, two panes)", () => SetSplit(!Split), Split, "Ctrl+\\"));
+            view.Items.Add(new Separator());
+            view.Items.Add(Item("Zoom in", () => SetZoom(S.Zoom + 0.1), false, "Ctrl++"));
+            view.Items.Add(Item("Zoom out", () => SetZoom(S.Zoom - 0.1), false, "Ctrl+-"));
+            view.Items.Add(Item("Reset zoom", () => SetZoom(1), false, "Ctrl+0"));
+        }
+
+        MenuItem[] IndentItems()
+        {
+            var d = Active != null ? Active.Doc : null; if (d == null) return new MenuItem[0];
+            Action changed = () => { UpdateStatus(); foreach (var v in Views) v.Invalidate(); };
+            return new[] {
+                Item("Indent with spaces", () => { d.InsertSpaces = true; changed(); }, d.InsertSpaces), Item("Indent with tabs", () => { d.InsertSpaces = false; changed(); }, !d.InsertSpaces), null,
+                Item("Width 2", () => { d.TabSize = 2; changed(); }, d.TabSize == 2), Item("Width 4", () => { d.TabSize = 4; changed(); }, d.TabSize == 4), Item("Width 8", () => { d.TabSize = 8; changed(); }, d.TabSize == 8), null,
+                Item("Convert indentation to spaces", () => ConvertIndent(true)), Item("Convert indentation to tabs", () => ConvertIndent(false)) };
+        }
+        void ConvertIndent(bool toSpaces)
+        {
+            var d = Active.Doc; var v = ActiveView;
+            var lines = TextTools.Lines(d.Text.GetText()); var sb = new StringBuilder();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var l = lines[i]; bool cr = l.EndsWith("\r"); if (cr) l = l.Substring(0, l.Length - 1);
+                int k = 0, col = 0; while (k < l.Length && (l[k] == ' ' || l[k] == '\t')) { col += l[k] == '\t' ? d.TabSize - col % d.TabSize : 1; k++; }
+                var ind = toSpaces ? new string(' ', col) : new string('\t', col / d.TabSize) + new string(' ', col % d.TabSize);
+                if (i > 0) sb.Append('\n'); sb.Append(ind).Append(l, k, l.Length - k); if (cr) sb.Append('\r');
+            }
+            var sel = v.SelSnapshot(); d.SetAllText(sb.ToString(), sel, sel); d.InsertSpaces = toSpaces; UpdateStatus();
+        }
+        MenuItem[] EncodingItems()
+        {
+            var d = Active != null && Active.Diff == null ? Active.Doc : null;
+            if (d == null) return new[] { new MenuItem { Header = "(no file)", IsEnabled = false } };
+            var list = new List<MenuItem>();
+            list.Add(new MenuItem { Header = "This file: " + Encodings.Name(d.Encoding) + ", " + Encodings.EolName(d.Eol), IsEnabled = false });
+            list.Add(null);
+            var re = new MenuItem { Header = "Reopen as (read the file again)", IsEnabled = d.FilePath != null && File.Exists(d.FilePath) };
+            foreach (var e in Encodings.All) { var ee = e; re.Items.Add(Item(Encodings.Name(e), () => { if (d.IsDirty && MessageBox.Show(this, "Reopening drops your unsaved changes. Go ahead?", "Hallow Notes", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return; ReloadTab(Active, ee); }, d.Encoding == e)); }
+            list.Add(re);
+            var conv = new MenuItem { Header = "Save as (convert when saved)" };
+            foreach (var e in Encodings.All) { var ee = e; conv.Items.Add(Item(Encodings.Name(e), () => { if (d.Encoding != ee) { d.Encoding = ee; d.MarkDirty(); UpdateStatus(); } }, d.Encoding == e)); }
+            list.Add(conv);
+            list.Add(null);
+            list.Add(Item("Line endings: Windows (CRLF)", () => ConvertEol(Eol.CRLF), d.Eol == Eol.CRLF));
+            list.Add(Item("Line endings: Unix (LF)", () => ConvertEol(Eol.LF), d.Eol == Eol.LF));
+            list.Add(Item("Line endings: old Mac (CR)", () => ConvertEol(Eol.CR), d.Eol == Eol.CR));
+            return list.ToArray();
+        }
+        public void ConvertEol(Eol to)
+        {
+            if (Active == null || Active.Diff != null) return;
+            var v = ActiveView; var sel = v.SelSnapshot();
+            Active.Doc.ConvertEol(to, sel); UpdateStatus(); foreach (var x in Views) x.Invalidate();
+            Msg("Line endings are now " + Encodings.EolName(to));
+        }
+        public void SetLanguage(Language l)
+        {
+            if (Active == null || Active.Diff != null) return;
+            Active.Doc.Lang = l; Active.Doc.Lex.Reset(); foreach (var v in Views) v.Invalidate(); UpdateStatus(); SaveSessionSoon();
+        }
+
+        // ================================================================ keys
+        void OnPreviewKey(object o, KeyEventArgs e)
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            var mods = Keyboard.Modifiers;
+            bool ctrl = (mods & ModifierKeys.Control) != 0, shift = (mods & ModifierKeys.Shift) != 0, alt = (mods & ModifierKeys.Alt) != 0;
+            if (Command(key, ctrl, shift, alt)) e.Handled = true;
+        }
+        public bool Command(Key key, bool ctrl, bool shift, bool alt)
+        {
+            if (ctrl && !alt)
+            {
+                switch (key)
+                {
+                    case Key.N: if (!shift) { NewTab(); return true; } break;
+                    case Key.O: if (!shift) { OpenDialog(); return true; } break;
+                    case Key.S: Save(Active, shift); return true;
+                    case Key.W: case Key.F4: if (Active != null) CloseTab(Active, true); return true;
+                    case Key.Tab: NextTab(shift ? -1 : 1); return true;
+                    case Key.PageDown: NextTab(1); return true;
+                    case Key.PageUp: NextTab(-1); return true;
+                    case Key.T: if (shift) { ReopenClosed(); return true; } break;
+                    case Key.F: ShowFind(shift ? "files" : "find"); return true;
+                    case Key.H: ShowFind("replace"); return true;
+                    case Key.G: ShowGoTo(); return true;
+                    case Key.R: if (shift) { ToggleRecord(); return true; } break;
+                    case Key.P: if (shift) { PlayMacro(1); return true; } break;
+                    case Key.OemPlus: case Key.Add: SetZoom(S.Zoom + 0.1); return true;
+                    case Key.OemMinus: case Key.Subtract: SetZoom(S.Zoom - 0.1); return true;
+                    case Key.D0: case Key.NumPad0: SetZoom(1); return true;
+                    case Key.Oem5: SetSplit(!Split); return true;   // Ctrl+\
+                }
+            }
+            if (ctrl && alt && shift && key == Key.J && Active != null && Active.Diff == null) { var v = ActiveView; Transform(v, s => TextTools.JsonFormat(s, v.Document.IndentUnit, false).Replace("\n", v.Document.EolText), false); return true; }
+            if (alt && !ctrl && !shift && key == Key.Z) { S.WordWrap = !S.WordWrap; ApplySettings(); SaveSettingsSoon(); Msg(S.WordWrap ? "Word wrap on" : "Word wrap off"); return true; }
+            if (key == Key.F3 && !ctrl && !alt) { FindNext(!shift); return true; }
+            if (key == Key.F1) { ShowShortcuts(); return true; }
+            if (key == Key.F8 && Active != null && Active.Diff != null) { Active.Diff.Go(!shift); return true; }
+            if (key == Key.Escape && !ctrl && !alt)
+            {
+                if (goTo != null && goTo.Visibility == Visibility.Visible) { goTo.Visibility = Visibility.Collapsed; ActiveView.Focus(); return true; }
+                if (findPanel.Visibility == Visibility.Visible && findPanel.IsKeyboardFocusWithin) { HideFind(); return true; }
+            }
+            return false;
+        }
+
+        // ================================================================ find / replace / find in files
+        Border findPanel, resultsPanel; TextBox findBox, replaceBox, folderBox, maskBox; ToggleButton caseBtn, wordBtn, regexBtn, inSelBtn; CheckBox subBtn;
+        TextBlock findStatus, resultsHeader; FrameworkElement replaceRow, filesRow, findRowButtons, replaceButtons; ListBox resultsList; string findMode = "find";
+        CancellationTokenSource fifStop; Button fifStopBtn; Border goTo; TextBox goToBox; TextBlock goToLabel; Action<int> goToNumber;
+        public readonly SearchOptions Find = new SearchOptions();
+
+        static ToggleButton Chip(string text, string tip)
+        {
+            var b = new ToggleButton { Content = text, ToolTip = tip, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(4, 0, 0, 0), MinWidth = 30, Focusable = false, FontFamily = new FontFamily("Consolas"), FontWeight = FontWeights.SemiBold };
+            b.SetResourceReference(StyleProperty, "Chip"); return b;
+        }
+        TextBox Field(double width)
+        {
+            var t = new TextBox { Width = width, VerticalContentAlignment = VerticalAlignment.Center, FontFamily = new FontFamily(EditorView.DefaultFont()) };
+            t.SetResourceReference(StyleProperty, "Field"); return t;
+        }
+        Border BuildFind()
+        {
+            var grid = new Grid { Margin = new Thickness(10, 7, 8, 7) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            for (int i = 0; i < 3; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Func<string, TextBlock> label = s => { var t = new TextBlock { Text = s, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), FontSize = 12 }; t.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); return t; };
+            // row 0: find
+            var l0 = label("Find"); grid.Children.Add(l0);
+            var r0 = new DockPanel();
+            findBox = Field(260); findBox.Width = double.NaN; findBox.MinWidth = 160;
+            var opts = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 0, 0, 0) };
+            caseBtn = Chip("Aa", "Match case"); wordBtn = Chip("W", "Whole word"); regexBtn = Chip(".*", "Regular expression");
+            opts.Children.Add(caseBtn); opts.Children.Add(wordBtn); opts.Children.Add(regexBtn);
+            DockPanel.SetDock(opts, Dock.Right); r0.Children.Add(opts); r0.Children.Add(findBox);
+            Grid.SetColumn(r0, 1); grid.Children.Add(r0);
+            var b0 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) };
+            findStatus = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 10, 0), FontSize = 12, MinWidth = 90 }; findStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            b0.Children.Add(findStatus);
+            var prev = Ui.Btn("Previous", "Find previous (Shift+F3)", () => FindNext(false)); var next = Ui.Btn("Next", "Find next (F3)", () => FindNext(true));
+            var count = Ui.Btn("Count", "Count the matches", CountMatches);
+            foreach (var b in new[] { prev, next, count }) { b.Margin = new Thickness(4, 0, 0, 0); b0.Children.Add(b); }
+            findRowButtons = b0;
+            var close = Ui.IconBtn("x", "Close (Esc)", HideFind); close.Content = "Close"; close.Tag = "icon"; close.SetResourceReference(StyleProperty, "Flat"); close.Margin = new Thickness(6, 0, 0, 0);
+            b0.Children.Add(close);
+            Grid.SetColumn(b0, 2); grid.Children.Add(b0);
+            // row 1: replace
+            var l1 = label("Replace"); Grid.SetRow(l1, 1);
+            replaceBox = Field(260); replaceBox.Width = double.NaN; replaceBox.Margin = new Thickness(0, 6, 0, 0);
+            Grid.SetRow(replaceBox, 1); Grid.SetColumn(replaceBox, 1);
+            var b1 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 6, 0, 0) };
+            inSelBtn = Chip("In selection", "Replace all only inside the selection"); inSelBtn.FontFamily = new FontFamily("Segoe UI"); inSelBtn.FontWeight = FontWeights.Normal;
+            var rep = Ui.Btn("Replace", "Replace this match and find the next", ReplaceOne); var repAll = Ui.Btn("Replace all", "Replace every match (one undo step)", () => ReplaceAll());
+            b1.Children.Add(inSelBtn); foreach (var b in new[] { rep, repAll }) { b.Margin = new Thickness(4, 0, 0, 0); b1.Children.Add(b); }
+            Grid.SetRow(b1, 1); Grid.SetColumn(b1, 2);
+            grid.Children.Add(l1); grid.Children.Add(replaceBox); grid.Children.Add(b1);
+            replaceRow = replaceBox; replaceButtons = b1;
+            // row 2: find in files
+            var l2 = label("In folder"); Grid.SetRow(l2, 2); l2.Tag = "files"; grid.Children.Add(l2);
+            var r2 = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+            folderBox = Field(260); folderBox.Width = double.NaN;
+            maskBox = Field(120); maskBox.Margin = new Thickness(6, 0, 0, 0); maskBox.ToolTip = "Which files: *.cs;*.txt (empty or *.* = all)";
+            var browse = Ui.Btn("...", "Choose the folder", BrowseFolder); browse.Margin = new Thickness(6, 0, 0, 0); browse.Padding = new Thickness(10, 4, 10, 4);
+            DockPanel.SetDock(maskBox, Dock.Right); DockPanel.SetDock(browse, Dock.Right);
+            r2.Children.Add(maskBox); r2.Children.Add(browse); r2.Children.Add(folderBox);
+            Grid.SetRow(r2, 2); Grid.SetColumn(r2, 1); grid.Children.Add(r2);
+            var b2 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 6, 0, 0) };
+            subBtn = new CheckBox { Content = "Subfolders", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) }; subBtn.SetResourceReference(StyleProperty, "Switch");
+            var all = Ui.Btn("Find all", "Search every file (Enter)", StartFindInFiles); all.Margin = new Thickness(4, 0, 0, 0);
+            all.SetResourceReference(StyleProperty, "Accent");
+            b2.Children.Add(subBtn); b2.Children.Add(all);
+            Grid.SetRow(b2, 2); Grid.SetColumn(b2, 2); grid.Children.Add(b2);
+            filesRow = r2;
+            findPanel = new Border { Child = grid, BorderThickness = new Thickness(0, 1, 0, 0), Visibility = Visibility.Collapsed };
+            Res(findPanel, Border.BackgroundProperty, "Panel"); Res(findPanel, Border.BorderBrushProperty, "Line");
+            folderBox.Text = S.LastFindFolder; maskBox.Text = S.LastFindMask;
+            // live search while typing
+            findBox.TextChanged += (o, e) => { ReadFind(); if (findMode != "files") Incremental(); };
+            foreach (var c in new[] { caseBtn, wordBtn, regexBtn }) c.Click += (o, e) => { ReadFind(); if (findMode != "files") Incremental(); };
+            findBox.PreviewKeyDown += (o, e) =>
+            {
+                if (e.Key == Key.Enter) { if (findMode == "files") StartFindInFiles(); else FindNext((Keyboard.Modifiers & ModifierKeys.Shift) == 0); e.Handled = true; }
+            };
+            replaceBox.PreviewKeyDown += (o, e) => { if (e.Key == Key.Enter) { ReplaceOne(); e.Handled = true; } };
+            folderBox.PreviewKeyDown += (o, e) => { if (e.Key == Key.Enter) { StartFindInFiles(); e.Handled = true; } };
+            maskBox.PreviewKeyDown += (o, e) => { if (e.Key == Key.Enter) { StartFindInFiles(); e.Handled = true; } };
+            return findPanel;
+        }
+        void ReadFind()
+        {
+            Find.Query = findBox.Text; Find.Replacement = replaceBox.Text;
+            Find.MatchCase = caseBtn.IsChecked == true; Find.WholeWord = wordBtn.IsChecked == true; Find.Regex = regexBtn.IsChecked == true; Find.InSelection = inSelBtn.IsChecked == true;
+        }
+        public void SetFindOptions(string query, bool matchCase, bool word, bool regex)
+        {
+            caseBtn.IsChecked = matchCase; wordBtn.IsChecked = word; regexBtn.IsChecked = regex; findBox.Text = query; ReadFind();
+        }
+        public void SetReplace(string r) { replaceBox.Text = r; ReadFind(); }
+        public void ShowFind(string mode)
+        {
+            findMode = mode;
+            bool rep = mode == "replace", files = mode == "files";
+            foreach (UIElement c in ((Grid)findPanel.Child).Children)
+            {
+                int row = Grid.GetRow(c);
+                if (row == 1) c.Visibility = rep ? Visibility.Visible : Visibility.Collapsed;
+                if (row == 2) c.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
+            }
+            findRowButtons.Visibility = Visibility.Visible;
+            foreach (UIElement c in ((StackPanel)findRowButtons).Children) if (c is Button && !(((Button)c).Content as string == "Close")) c.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
+            findPanel.Visibility = Visibility.Visible;
+            // the selection (one line) becomes the search
+            if (Active != null && Active.Diff == null)
+            {
+                var v = ActiveView; var p = v.Primary;
+                if (!p.Empty && p.End - p.Start < 300) { var t = v.Document.Text.GetText(p.Start, p.End - p.Start); if (t.IndexOf('\n') < 0) findBox.Text = t; }
+                inSelBtn.IsChecked = rep && !p.Empty && v.Document.Text.LineOf(p.Start) != v.Document.Text.LineOf(p.End);
+                if (files && string.IsNullOrEmpty(folderBox.Text) && v.Document.FilePath != null) folderBox.Text = Path.GetDirectoryName(v.Document.FilePath);
+            }
+            ReadFind();
+            if (IsLoaded) { findBox.Focus(); findBox.SelectAll(); }
+            ApplyFindHighlight();
+        }
+        public void HideFind() { findPanel.Visibility = Visibility.Collapsed; ApplyFindHighlight(); if (Active != null && Active.Diff == null) ActiveView.Focus(); }
+        public bool FindVisible { get { return findPanel.Visibility == Visibility.Visible; } }
+        void ApplyFindHighlight()
+        {
+            System.Text.RegularExpressions.Regex rx = null;
+            if (findPanel != null && findPanel.Visibility == Visibility.Visible && !string.IsNullOrEmpty(Find.Query)) { try { rx = Search.Build(Find); } catch { rx = null; } }
+            foreach (var h in new[] { Ed1, Ed2 }) { h.View.Highlight = rx; h.View.Invalidate(); }
+        }
+        int incStart = -1;
+        void Incremental()
+        {
+            ApplyFindHighlight();
+            if (Active == null || Active.Diff != null) return;
+            var err = Search.Check(Find);
+            if (err != null) { findStatus.Text = "Pattern error"; findStatus.ToolTip = err; return; }
+            findStatus.ToolTip = null;
+            if (string.IsNullOrEmpty(Find.Query)) { findStatus.Text = ""; return; }
+            var v = ActiveView;
+            if (incStart < 0 || !findBox.IsKeyboardFocused) incStart = v.Primary.Start;
+            Hit h;
+            if (Search.Next(v.Document.Text, Search.Build(Find), incStart, true, true, out h)) { v.Select(h.Pos, h.Pos + h.Len); ShowCount(v, h); }
+            else findStatus.Text = "Not found";
+        }
+        void ShowCount(EditorView v, Hit cur)
+        {
+            if (v.Document.Text.Length > 32 * 1024 * 1024) { findStatus.Text = ""; return; }
+            var all = Search.All(v.Document.Text, Search.Build(Find), 100000);
+            int idx = all.FindIndex(x => x.Pos == cur.Pos);
+            findStatus.Text = (idx >= 0 ? (idx + 1) + " of " : "") + all.Count.ToString("N0") + (all.Count >= 100000 ? "+" : "");
+        }
+        public bool FindNext(bool forward)
+        {
+            if (Active == null || Active.Diff != null) return false;
+            ReadFind();
+            if (string.IsNullOrEmpty(Find.Query)) { ShowFind("find"); return false; }
+            System.Text.RegularExpressions.Regex rx;
+            try { rx = Search.Build(Find); } catch (ArgumentException e) { findStatus.Text = "Pattern error"; findStatus.ToolTip = e.Message; return false; }
+            var v = ActiveView; var p = v.Primary;
+            Hit h; int from = forward ? (p.Empty ? p.Caret : p.End) : p.Start;
+            if (forward && !p.Empty && p.Start == p.End) from++;
+            bool ok = Search.Next(v.Document.Text, rx, from, forward, Find.Wrap, out h);
+            if (ok && forward && h.Len == 0 && h.Pos == from) ok = Search.Next(v.Document.Text, rx, from + 1, true, Find.Wrap, out h);
+            if (!ok) { findStatus.Text = "Not found"; Msg("\"" + Find.Query + "\" not found"); return false; }
+            v.Select(h.Pos, h.Pos + h.Len);
+            v.ScrollToLine(Math.Max(0, v.CaretLine - v.VisibleRows / 3), 0); v.EnsureVisible(v.Caret);
+            incStart = h.Pos;
+            if (FindVisible) ShowCount(v, h);
+            return true;
+        }
+        public void ReplaceOne()
+        {
+            if (Active == null || Active.Diff != null) return;
+            ReadFind(); var rx = Search.Build(Find); if (rx == null) return;
+            var v = ActiveView; var p = v.Primary; var d = v.Document;
+            if (!p.Empty)
+            {
+                var sel = d.Text.GetText(p.Start, p.End - p.Start); var m = rx.Match(sel);
+                if (m.Success && m.Index == 0 && m.Length == sel.Length)
+                {
+                    var rep = Search.Expand(rx, Find, sel);
+                    v.ApplyEdits(new List<Edit> { new Edit(p.Start, p.End - p.Start, rep, -1) }, null, true);
+                }
+            }
+            FindNext(true);
+        }
+        public int ReplaceAll()
+        {
+            if (Active == null || Active.Diff != null) return 0;
+            ReadFind();
+            System.Text.RegularExpressions.Regex rx;
+            try { rx = Search.Build(Find); } catch (ArgumentException e) { findStatus.Text = "Pattern error"; findStatus.ToolTip = e.Message; return 0; }
+            if (rx == null) return 0;
+            var v = ActiveView; var d = v.Document; var p = v.Primary;
+            int start = 0, end = d.Text.Length;
+            if (Find.InSelection && !p.Empty) { start = p.Start; end = p.End; }
+            var sw = Stopwatch.StartNew();
+            int n = Search.ReplaceAll(d, rx, Find, start, end, v.SelSnapshot());
+            findStatus.Text = n == 0 ? "Not found" : n.ToString("N0") + " replaced";
+            Msg(n.ToString("N0") + " replaced in " + Math.Round(sw.Elapsed.TotalMilliseconds) + " ms");
+            v.Invalidate();
+            return n;
+        }
+        public void CountMatches()
+        {
+            if (Active == null || Active.Diff != null) return;
+            ReadFind(); var rx = Search.Build(Find); if (rx == null) return;
+            int n = Search.Count(ActiveView.Document.Text, rx);
+            findStatus.Text = n.ToString("N0") + (n == 1 ? " match" : " matches");
+        }
+        void BrowseFolder()
+        {
+            if (SnapMode) return;
+            using (var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = "Search in which folder?", SelectedPath = folderBox.Text })
+                if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK) folderBox.Text = dlg.SelectedPath;
+        }
+
+        Border BuildResults()
+        {
+            var dp = new DockPanel();
+            var head = new DockPanel { Margin = new Thickness(10, 5, 6, 5) };
+            resultsHeader = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold, FontSize = 12 }; resultsHeader.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+            var stop = fifStopBtn = Ui.Btn("Stop", "Stop searching", () => { if (fifStop != null) fifStop.Cancel(); }); stop.Padding = new Thickness(10, 3, 10, 3); stop.Visibility = Visibility.Collapsed;
+            var close = Ui.IconBtn("x", "Close the results", () => { if (fifStop != null) fifStop.Cancel(); resultsPanel.Visibility = Visibility.Collapsed; }); close.Content = "Close"; close.Tag = "icon"; close.SetResourceReference(StyleProperty, "Flat");
+            var bs = new StackPanel { Orientation = Orientation.Horizontal }; bs.Children.Add(stop); bs.Children.Add(close);
+            DockPanel.SetDock(bs, Dock.Right); head.Children.Add(bs); head.Children.Add(resultsHeader);
+            DockPanel.SetDock(head, Dock.Top); dp.Children.Add(head);
+            resultsList = new ListBox { BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontFamily = new FontFamily(EditorView.DefaultFont()), FontSize = 12 };
+            resultsList.SetResourceReference(ForegroundProperty, "Text");
+            VirtualizingPanel.SetIsVirtualizing(resultsList, true); VirtualizingPanel.SetVirtualizationMode(resultsList, VirtualizationMode.Recycling);
+            ScrollViewer.SetHorizontalScrollBarVisibility(resultsList, ScrollBarVisibility.Disabled);
+            var tb = new FrameworkElementFactory(typeof(TextBlock));
+            tb.SetBinding(TextBlock.TextProperty, new Binding("Display")); tb.SetBinding(TextBlock.FontWeightProperty, new Binding("Weight"));
+            tb.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis); tb.SetValue(TextBlock.PaddingProperty, new Thickness(10, 2, 6, 2));
+            resultsList.ItemTemplate = new DataTemplate { VisualTree = tb };
+            var item = new Style(typeof(ListBoxItem));
+            var tpl = new ControlTemplate(typeof(ListBoxItem));
+            var bd = new FrameworkElementFactory(typeof(Border), "b"); bd.SetValue(Border.BackgroundProperty, Brushes.Transparent); bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+            bd.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+            tpl.VisualTree = bd;
+            var selT = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true }; selT.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("SelBg"), "b")); tpl.Triggers.Add(selT);
+            var hovT = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true }; hovT.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("HoverBg"), "b")); tpl.Triggers.Add(hovT);
+            item.Setters.Add(new Setter(TemplateProperty, tpl)); item.Setters.Add(new Setter(FocusVisualStyleProperty, null));
+            resultsList.ItemContainerStyle = item;
+            resultsList.MouseDoubleClick += (o, e) => OpenResult();
+            resultsList.KeyDown += (o, e) => { if (e.Key == Key.Enter) { OpenResult(); e.Handled = true; } };
+            dp.Children.Add(resultsList);
+            resultsPanel = new Border { Child = dp, Height = 220, BorderThickness = new Thickness(0, 1, 0, 0), Visibility = Visibility.Collapsed };
+            Res(resultsPanel, Border.BackgroundProperty, "Panel"); Res(resultsPanel, Border.BorderBrushProperty, "Line");
+            return resultsPanel;
+        }
+        void OpenResult()
+        {
+            var r = resultsList.SelectedItem as ResRow; if (r == null) return;
+            OpenFile(r.File, r.IsFile ? 0 : r.Line + 1, r.IsFile ? 0 : r.Col + 1, r.IsFile ? 0 : r.Len);
+        }
+        public void StartFindInFiles()
+        {
+            ReadFind();
+            var folder = (folderBox.Text ?? "").Trim().Trim('"');
+            if (string.IsNullOrEmpty(Find.Query)) { findStatus.Text = "Type what to find"; return; }
+            if (!Directory.Exists(folder)) { findStatus.Text = "That folder doesn't exist"; return; }
+            System.Text.RegularExpressions.Regex rx;
+            try { rx = Search.Build(Find); } catch (ArgumentException e) { findStatus.Text = "Pattern error"; findStatus.ToolTip = e.Message; return; }
+            S.LastFindFolder = folder; S.LastFindMask = maskBox.Text; SaveSettingsSoon();
+            if (fifStop != null) fifStop.Cancel();
+            var stop = fifStop = new CancellationTokenSource();
+            resultsPanel.Visibility = Visibility.Visible; resultsList.ItemsSource = null; resultsHeader.Text = "Searching..."; fifStopBtn.Visibility = Visibility.Visible;
+            FindInFilesRunning = true; WriteStatus(false);
+            string mask = maskBox.Text; bool sub = subBtn.IsChecked == true; string q = Find.Query;
+            new Thread(() =>
+            {
+                var r = FindInFiles.Run(folder, mask, sub, rx, stop.Token, p => ui.BeginInvoke(new Action(() => { if (!stop.IsCancellationRequested) resultsHeader.Text = "Searching... " + p.Files.ToString("N0") + " files, " + p.Hits.Count.ToString("N0") + " hits"; })));
+                ui.BeginInvoke(new Action(() => ShowResults(r, q, folder, stop)));
+            }) { IsBackground = true, Name = "find in files" }.Start();
+        }
+        public FifResult LastFif;
+        public void ShowResults(FifResult r, string q, string folder, CancellationTokenSource stop)
+        {
+            if (stop != fifStop) return;
+            FindInFilesRunning = false; WriteStatus(false); LastFif = r; resultsPanel.Visibility = Visibility.Visible; fifStopBtn.Visibility = Visibility.Collapsed;
+            var rows = new List<ResRow>(); string last = null;
+            foreach (var h in r.Hits)
+            {
+                if (h.File != last)
+                {
+                    last = h.File; int cnt = r.Hits.Count(x => x.File == h.File);
+                    var rel = h.File.StartsWith(folder, StringComparison.OrdinalIgnoreCase) ? h.File.Substring(folder.TrimEnd('\\').Length).TrimStart('\\') : h.File;
+                    rows.Add(new ResRow { File = h.File, Display = rel + "  (" + cnt + ")", Weight = FontWeights.SemiBold, IsFile = true });
+                }
+                rows.Add(new ResRow { File = h.File, Line = h.Line, Col = h.Col, Len = h.Len, Display = "    " + (h.Line + 1).ToString().PadLeft(6) + ":  " + h.Text.Trim(), Weight = FontWeights.Normal });
+            }
+            resultsList.ItemsSource = rows;
+            resultsHeader.Text = "\"" + q + "\": " + r.Hits.Count.ToString("N0") + (r.Capped ? "+" : "") + " hits in " + r.FilesWithHits.ToString("N0") + " of " + r.Files.ToString("N0") + " files  ·  " + (r.Via == "folder" ? "walked the folder" : "files listed by Hallow Find's index") + "  ·  " + Math.Round(r.Ms) + " ms" + (r.Cancelled ? "  ·  stopped" : "") + (r.Error != null ? "  ·  " + Crash.NoPaths(r.Error) : "");
+        }
+
+        // ---- go to line (and other small number prompts)
+        void EnsureGoTo()
+        {
+            if (goTo != null) return;
+            goToLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) }; goToLabel.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+            goToBox = Field(160);
+            var sp = new StackPanel { Orientation = Orientation.Horizontal }; sp.Children.Add(goToLabel); sp.Children.Add(goToBox);
+            goTo = new Border { Child = sp, Padding = new Thickness(14, 10, 14, 10), CornerRadius = new CornerRadius(0, 0, 10, 10), BorderThickness = new Thickness(1, 0, 1, 1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
+            Res(goTo, Border.BackgroundProperty, "PanelHi"); Res(goTo, Border.BorderBrushProperty, "Line");
+            goTo.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, Opacity = 0.35, ShadowDepth = 3 };
+            Grid.SetColumnSpan(goTo, 3); editorArea.Children.Add(goTo);
+            goToBox.PreviewKeyDown += (o, e) =>
+            {
+                if (e.Key == Key.Enter)
+                {
+                    var txt = goToBox.Text.Trim(); goTo.Visibility = Visibility.Collapsed;
+                    if (goToNumber != null) { int n; if (int.TryParse(txt, out n)) goToNumber(n); }
+                    else GoTo(txt);
+                    if (Active != null && Active.Diff == null) ActiveView.Focus(); e.Handled = true;
+                }
+                else if (e.Key == Key.Escape) { goTo.Visibility = Visibility.Collapsed; ActiveView.Focus(); e.Handled = true; }
+            };
+            goToBox.LostKeyboardFocus += (o, e) => goTo.Visibility = Visibility.Collapsed;
+        }
+        public void ShowGoTo()
+        {
+            if (Active == null || Active.Diff != null) return;
+            EnsureGoTo(); goToNumber = null;
+            goToLabel.Text = "Go to line (1 - " + Active.Doc.Text.LineCount.ToString("N0") + "), or line:column";
+            goToBox.Text = (ActiveView.CaretLine + 1).ToString();
+            goTo.Visibility = Visibility.Visible; if (IsLoaded) { goToBox.Focus(); goToBox.SelectAll(); }
+        }
+        void AskNumber(string label, Action<int> then)
+        {
+            EnsureGoTo(); goToNumber = then; goToLabel.Text = label; goToBox.Text = "10";
+            goTo.Visibility = Visibility.Visible; goToBox.Focus(); goToBox.SelectAll();
+        }
+        public void GoTo(string txt)
+        {
+            var parts = txt.Split(new[] { ':', ',' }, StringSplitOptions.RemoveEmptyEntries); int ln, col = 1;
+            if (parts.Length == 0 || !int.TryParse(parts[0].Trim(), out ln)) return;
+            if (parts.Length > 1) int.TryParse(parts[1].Trim(), out col);
+            var v = ActiveView; var t = v.Document.Text;
+            ln = Math.Max(1, Math.Min(t.LineCount, ln));
+            int p = t.LineStart(ln - 1) + Math.Min(Math.Max(0, col - 1), t.LineLength(ln - 1));
+            v.SetCaret(p); v.ScrollToLine(Math.Max(0, ln - 1 - v.VisibleRows / 3), 0); v.EnsureVisible(p);
+        }
+
+        // ================================================================ tools
+        // replace the selections (or the whole file) with f(text); for line tools a selection is widened to whole lines
+        public void Transform(EditorView v, Func<string, string> f, bool lines)
+        {
+            try
+            {
+                if (lines && v.Sels.Count == 1 && !v.Primary.Empty)
+                {
+                    var t = v.Document.Text; int a = t.LineStart(t.LineOf(v.Primary.Start)); int bl = t.LineOf(v.Primary.End);
+                    int b = v.Primary.End == t.LineStart(bl) && bl > 0 ? v.Primary.End : t.LineEndFull(bl);
+                    v.Select(a, b);
+                }
+                v.TransformSelections(f);
+                HideInfo();
+            }
+            catch (Exception e) { ShowInfo("triangle-exclamation", e is FormatException || e is System.Xml.XmlException ? e.Message : "That didn't work: " + e.Message, null); }
+        }
+        void SortLines(EditorView v, bool desc, bool ignoreCase, bool numeric) { Transform(v, s => TextTools.SortLines(s, v.Document.EolText, desc, ignoreCase, numeric), true); }
+        public string ShowHash(string algo)
+        {
+            if (Active == null || Active.Diff != null) return null;
+            var v = ActiveView; var txt = v.Sels.All(s => s.Empty) ? v.Document.Text.GetText() : v.SelectedText;
+            var h = TextTools.Hash(txt, algo);
+            ShowInfo("tag", algo + " of the " + (v.Sels.All(s => s.Empty) ? "whole text" : "selection") + " (UTF-8): " + h, new KeyValuePair<string, Action>("Copy", () => { EditorView.Board.SetText(h); Msg("Copied"); }));
+            return h;
+        }
+        public Tab Compare(Tab a, Tab b)
+        {
+            if (a == null || b == null || a.Diff != null || b.Diff != null) return null;
+            var dv = new DiffView(a.Doc.FilePath ?? a.Doc.Name, a.Doc.Text.GetText(), b.Doc.FilePath ?? b.Doc.Name, b.Doc.Text.GetText(), S.FontFamily, S.FontSize * S.Zoom);
+            return AddDiffTab(dv);
+        }
+        public Tab AddDiffTab(DiffView dv)
+        {
+            var t = new Tab { Diff = dv };
+            MakeHeader(t); Tabs.Add(t); tabStrip.Children.Add(t.Header); Activate(t);
+            Msg("F8 / Shift+F8: next / previous difference");
+            return t;
+        }
+        void CompareWithDisk()
+        {
+            var t = Active; if (t == null || t.Diff != null || t.Doc.FilePath == null) return;
+            string disk;
+            try { var l = Encodings.Load(t.Doc.FilePath, null); disk = new PieceTable(l.Buffer).GetText(); } catch (Exception e) { ShowInfo("triangle-exclamation", Crash.NoPaths(e.Message), null); return; }
+            AddDiffTab(new DiffView(t.Doc.FilePath + " (saved)", disk, t.Doc.FilePath + " (yours)", t.Doc.Text.GetText(), S.FontFamily, S.FontSize * S.Zoom));
+        }
+
+        // ---- macros
+        public void ToggleRecord()
+        {
+            if (Macro.Recording) { Macro.Stop(); Msg("Macro recorded: " + Macro.Steps.Count + " steps. Ctrl+Shift+P plays it."); }
+            else { Macro.Start(); Msg("Recording a macro - type and use editing keys, then Ctrl+Shift+R to stop."); if (Active != null && Active.Diff == null) ActiveView.Focus(); }
+            UpdateStatus(); WriteStatus(false);
+        }
+        public void PlayMacro(int times)
+        {
+            if (Active == null || Active.Diff != null || Macro.Recording) return;
+            if (Macro.Steps.Count == 0) { Msg("No macro yet - Ctrl+Shift+R records one."); return; }
+            Macro.Play(ActiveView, Math.Max(1, Math.Min(100000, times)));
+        }
+
+        // ---- split view: the same document in two panes
+        public void SetSplit(bool on)
+        {
+            if (Split == on) return;
+            Split = on;
+            editorArea.ColumnDefinitions[1].Width = new GridLength(on ? 4 : 0);
+            editorArea.ColumnDefinitions[2].Width = on ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            if (Active != null && Active.Diff == null)
+            {
+                Ed2.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+                if (on) { Ed2.View.Document = Active.Doc; Ed2.View.LoadState(Ed1.View.SaveState()); ApplyView(Ed2.View); }
+            }
+            if (!on) focusedHost = Ed1;
+            SaveSessionSoon(); WriteStatus(false);
+        }
+
+        void ShowShortcuts()
+        {
+            var text = "Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+W close, Ctrl+Shift+T reopen, Ctrl+Tab next tab\n" +
+                "Edit: Ctrl+D duplicate, Ctrl+L delete line, Ctrl+Shift+Up/Down move lines, Ctrl+J join, Ctrl+Q comment, Ctrl+U / Ctrl+Shift+U case\n" +
+                "Carets: Ctrl+click add, Alt+drag or Alt+Shift+arrows column, Ctrl+Alt+Up/Down add above/below, Ctrl+Shift+D next occurrence, Esc one caret\n" +
+                "Search: Ctrl+F find, Ctrl+H replace, Ctrl+Shift+F find in files, F3 / Shift+F3, Ctrl+G go to line, Ctrl+B bracket\n" +
+                "View: Alt+Z wrap, Ctrl+\\ split, Ctrl+wheel or Ctrl++ / Ctrl+- zoom, Ctrl+0 reset  ·  Macro: Ctrl+Shift+R record, Ctrl+Shift+P play";
+            ShowInfo("keyboard", text, null);
+        }
+
+        // ================================================================ settings window, updates
+        SettingsWindow settings;
+        public void OpenSettings(string page)
+        {
+            if (settings != null && settings.IsLoaded) { settings.Activate(); if (page != null) settings.Go(page); return; }
+            settings = new SettingsWindow(this) { Owner = this };
+            if (page != null) settings.Go(page);
+            if (!SnapMode) settings.Show();
+        }
+        GhRelease pending; public string UpdateText;
+        public void CheckForUpdate(bool manual)
+        {
+            if (Paths.TestMode || SnapMode) return;
+            if (manual) UpdateText = "Checking GitHub for a newer Hallow Notes...";
+            new Thread(() =>
+            {
+                var r = Updater.Latest();
+                ui.BeginInvoke(new Action(() =>
+                {
+                    S.LastUpdateCheck = DateTime.Now.ToString("s"); S.Save();
+                    if (r == null) { if (manual) UpdateText = "Couldn't reach GitHub - try again later."; }
+                    else if (!Updater.IsNewer(r)) { if (manual) UpdateText = "You have the newest version (v" + Program.Version + ")."; }
+                    else { pending = r; UpdateText = "Hallow Notes v" + r.Version.ToString(2) + " is available."; if (!manual) Msg(UpdateText + " Settings > About installs it."); }
+                    if (settings != null && settings.IsLoaded) settings.Go("about");
+                }));
+            }) { IsBackground = true }.Start();
+        }
+        public bool HasUpdate { get { return pending != null; } }
+        public void InstallUpdate()
+        {
+            if (pending == null) return;
+            if (MessageBox.Show(this, "Install Hallow Notes v" + pending.Version.ToString(2) + " now?\n\nIt downloads from GitHub, checks the file, and reopens by itself with your tabs (unsaved ones too).", "Update Hallow Notes", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+            BackupNow(true);
+            var r = pending; UpdateText = "Updating...";
+            new Thread(() => { var err = Updater.Install(r); ui.BeginInvoke(new Action(() => { UpdateText = err ?? "Installing - Hallow Notes reopens by itself."; if (settings != null && settings.IsLoaded) settings.Go("about"); })); }) { IsBackground = true }.Start();
+        }
+
+        // ================================================================ the family pipe
+        bool OnUi(Action a) { var op = ui.BeginInvoke(a); return op.Wait(TimeSpan.FromSeconds(10)) == DispatcherOperationStatus.Completed; }
+        static string Ok(Dictionary<string, object> d) { return "ok " + Family.Json(d); }
+        public string Command(string line)
+        {
+            var l = (line ?? "").Trim(); if (l.Length == 0) return "error no command";
+            int sp = l.IndexOf(' '); var cmd = (sp < 0 ? l : l.Substring(0, sp)).ToLowerInvariant(); var arg = sp < 0 ? "" : l.Substring(sp + 1).Trim().Trim('"');
+            if (cmd == "ping") return Ok(new Dictionary<string, object> { { "app", "Notes" }, { "version", Program.Version }, { "look", Look.IsLight ? "light" : "dark" } });
+            if (cmd == "status") { string json = null; return OnUi(() => json = StatusJson()) && json != null ? "ok " + json : "error busy"; }
+            if (cmd == "open")
+            {
+                string err = null;
+                if (!OnUi(() => { if (arg.Length > 0) err = OpenArg(arg); BringToFront(); })) return "error busy";
+                return err == null ? "ok" : "error " + Crash.NoPaths(err);
+            }
+            if (cmd == "menu") { List<object> items = null; return OnUi(() => items = MenuItems()) ? Ok(new Dictionary<string, object> { { "app", "Notes" }, { "items", items } }) : "error busy"; }
+            if (cmd == "invoke") { string err = null; if (!OnUi(() => err = Invoke(arg))) return "error busy"; return err == null ? "ok" : "error " + err; }
+            if (cmd == "quit") { new Timer(_ => ui.BeginInvoke(new Action(Quit)), null, 300, Timeout.Infinite); return "ok"; }
+            return "error unknown command";
+        }
+        public List<object> MenuItems()
+        {
+            Func<string, string, Dictionary<string, object>> it = (id, label) => new Dictionary<string, object> { { "id", id }, { "label", label } };
+            return new List<object> { it("new-tab", "New tab"), it("open", "Open a file..."), it("find-in-files", "Find in files"), new Dictionary<string, object> { { "id", "-" } }, it("settings", "Settings") };
+        }
+        public string Invoke(string id)
+        {
+            switch (id)
+            {
+                case "new-tab": NewTab(); BringToFront(); return null;
+                case "open": BringToFront(); Dispatcher.BeginInvoke(new Action(OpenDialog)); return null;
+                case "find-in-files": BringToFront(); ShowFind("files"); return null;
+                case "settings": BringToFront(); OpenSettings(null); return null;
+            }
+            return "unknown item";
+        }
+        void BringToFront()
+        {
+            if (SnapMode || Paths.TestMode) return;
+            if (WindowState == System.Windows.WindowState.Minimized) WindowState = System.Windows.WindowState.Normal;
+            Activate(); Topmost = true; Topmost = false;
+            try { Native.SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle); } catch { }
+        }
+
+        // ---- status.json: counts and states only - never a file name, folder, path or any text
+        public string StatusJson()
+        {
+            var docs = Tabs.Where(t => t.Diff == null).ToList();
+            return Family.Json(new Dictionary<string, object> {
+                { "app", "Notes" }, { "version", Program.Version }, { "updated", Family.Time(DateTime.Now) }, { "running", !exiting },
+                { "windows", 1 }, { "tabs", Tabs.Count }, { "unsavedTabs", docs.Count(t => t.Doc.IsDirty) }, { "untitledTabs", docs.Count(t => t.Doc.FilePath == null) },
+                { "compareTabs", Tabs.Count(t => t.Diff != null) }, { "largeFiles", docs.Count(t => t.Doc.IsLarge) }, { "splitView", Split },
+                { "macroRecording", Macro.Recording }, { "findInFilesRunning", FindInFilesRunning }, { "findIndex", File.Exists(Paths.FindIndex) },
+                { "look", Look.IsLight ? "light" : "dark" }, { "lastCrash", Crash.Last().HasValue ? Family.Time(Crash.Last().Value) : null } });
+        }
+        public void WriteStatus(bool force)
+        {
+            if (SnapMode) return;
+            if (statusSoon == null) { statusSoon = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }; statusSoon.Tick += (o, e) => { statusSoon.Stop(); var json = StatusJson(); var key = Regex.Replace(json, "\"updated\":\"[^\"]*\"", ""); if (key == lastStatus) return; lastStatus = key; new Thread(() => Family.WriteStatus(json)) { IsBackground = true }.Start(); }; }
+            if (force) lastStatus = null;
+            statusSoon.Stop(); statusSoon.Start();
+        }
+        public void WriteStatusNow(bool running) { var j = StatusJson(); if (!running) j = j.Replace("\"running\":true", "\"running\":false"); Family.WriteStatus(j); }
+    }
+}
