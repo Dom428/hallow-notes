@@ -1,5 +1,5 @@
 // Hallow Notes - Settings: look, the editor, session and backups, "open text files with Hallow Notes" (a manual step, explained -
-// the app never changes file associations), updates and about.
+// the app never changes file associations), updates and about; v1.2: saved macros, the Ctrl+D choice, user-defined languages.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -32,6 +32,7 @@ namespace HallowNotes
             Page("general", "Look", "circle-half-stroke", General);
             Page("editor", "Editor", "code", Editor);
             Page("session", "Tabs and backups", "floppy-disk", Session);
+            Page("macros", "Macros", "play", Macros);   // v1.2
             Page("assoc", "Open text files", "file-lines", Assoc);
             Page("about", "About and updates", "circle-info", About);
             Go("general");
@@ -107,6 +108,12 @@ namespace HallowNotes
                     Ui.Switch("Spaces and tabs as dots and arrows", S.ShowWhitespace, b => { S.ShowWhitespace = b; Changed(); }),
                     Ui.Switch("Line endings (CRLF / LF marks)", S.ShowEol, b => { S.ShowEol = b; Changed(); }),
                     Ui.Switch("Minimap", S.Minimap, b => { S.Minimap = b; Changed(); }))),
+                Ui.Card(Stack(Ui.Label("KEYS"),
+                    Ui.Switch("Ctrl+D selects the next match, like VS Code (Ctrl+Shift+D then duplicates the line)", S.CtrlDNext, b => { S.CtrlDNext = b; Changed(); w.RemakeMenus(); }),
+                    Ui.Small("Off: Notepad++'s keys - Ctrl+D duplicates the line and Ctrl+Shift+D selects the next match."))),
+                Ui.Card(Stack(Ui.Label("USER-DEFINED LANGUAGES"),
+                    Ui.Small(UserLangText()),
+                    WithButtons(Ui.Btn("New language", "Make an example language file and open it", () => { w.NewUserLanguage(); Close(); }), Paths.TestMode || Snap.On ? null : Ui.Btn("Languages folder", null, () => { try { Directory.CreateDirectory(Languages.UserDir); Process.Start("explorer.exe", "\"" + Languages.UserDir + "\""); } catch { } })))),
                 Ui.Card(Stack(Ui.Label("NEW FILES"),
                     Combo("Line endings", new[] { "Windows (CRLF)", "Unix (LF)" }, S.NewEol == "LF" ? 1 : 0, i => { S.NewEol = i == 1 ? "LF" : "CRLF"; S.Save(); }),
                     Combo("Encoding", new[] { "UTF-8", "UTF-8 with BOM" }, S.NewEncoding == "UTF-8 with BOM" ? 1 : 0, i => { S.NewEncoding = i == 1 ? "UTF-8 with BOM" : "UTF-8"; S.Save(); }))));
@@ -122,6 +129,55 @@ namespace HallowNotes
                     WithButton(Ui.Btn("Clear recent", null, () => { S.Recent.Clear(); S.Save(); Go("session"); })))));
         }
         FrameworkElement WithButton(Button b) { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 8, 0, 0); return b; }
+        FrameworkElement WithButtons(params Button[] bs)
+        {
+            var sp = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            foreach (var b in bs) if (b != null) { b.Margin = new Thickness(0, 0, 8, 0); sp.Children.Add(b); }
+            return sp;
+        }
+        string UserLangText()
+        {
+            var user = Languages.All.Where(l => l.User).ToList();
+            var where = Snap.On ? @"%APPDATA%\HallowNotes\languages" : Languages.UserDir;
+            return (user.Count == 0 ? "None yet. " : user.Count + (user.Count == 1 ? " loaded: " : " loaded: ") + string.Join(", ", user.Select(l => l.Name)) + ". ") +
+                "Any language Hallow Notes doesn't know can be added as a small text file (name, extensions, keywords, comment and string marks) in " + where + "." +
+                (Languages.UserErrors.Count > 0 ? " Couldn't read: " + string.Join("; ", Languages.UserErrors.Take(3)) : "");
+        }
+
+        // v1.2: saved macros - rename in place, play, delete (asks first)
+        FrameworkElement Macros()
+        {
+            var list = new StackPanel();
+            if (S.Macros.Count == 0)
+                list.Children.Add(Ui.Small("No saved macros yet. Record one with Ctrl+Shift+R (type and use editing keys, Ctrl+Shift+R again to stop), then Macro > Save the current macro."));
+            foreach (var m in S.Macros.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList())
+            {
+                var mm = m;
+                var row = new DockPanel { Margin = new Thickness(0, 4, 0, 8) };
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+                var play = Ui.Ghost("Play", "Play it once in the open tab", () => { w.PlaySaved(mm, 1); w.Activate(); }, true);
+                var del = Ui.Ghost("Delete", "Delete this macro", () =>
+                {
+                    if (!Snap.On && MessageBox.Show(this, "Delete the macro \"" + mm.Name + "\"?\n\nThis can't be undone.", "Hallow Notes", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+                    w.DeleteMacro(mm); Go("macros");
+                }, true);
+                buttons.Children.Add(play); buttons.Children.Add(del);
+                DockPanel.SetDock(buttons, Dock.Right); row.Children.Add(buttons);
+                var name = new TextBox { Text = mm.Name, FontWeight = FontWeights.SemiBold, FontSize = 13, MinWidth = 120, MaxWidth = 360, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-7, 0, 0, 0), ToolTip = "Click to rename (Enter keeps it)" };
+                name.SetResourceReference(StyleProperty, "InlineField");
+                Action commit = () => { if (!w.RenameMacro(mm, name.Text)) name.Text = mm.Name; };
+                name.LostKeyboardFocus += (o, e) => commit();
+                name.KeyDown += (o, e) => { if (e.Key == System.Windows.Input.Key.Enter) { commit(); e.Handled = true; } };
+                var info = Ui.Small(mm.Steps.Count + (mm.Steps.Count == 1 ? " step" : " steps") + "  ·  " + Macro.Describe(mm, 6));
+                info.TextTrimming = TextTrimming.CharacterEllipsis; info.TextWrapping = TextWrapping.NoWrap; info.Margin = new Thickness(0, 0, 8, 0);
+                row.Children.Add(Stack(name, info));
+                list.Children.Add(row);
+            }
+            return Stack(Ui.Heading("Macros"),
+                Ui.Card(Stack(Ui.Label("SAVED MACROS"), list)),
+                Ui.Card(Stack(Ui.Label("PLAYING"),
+                    Ui.Small("Macro menu: each saved macro plays once, a number of times, or until the end of the file, in the open tab. \"Make it the current macro\" puts it on Ctrl+Shift+P. Macros record typing and editing keys (not menu commands or find / replace) and are kept in settings.json on this PC."))));
+        }
         FrameworkElement Assoc()
         {
             var steps = "1.  Right-click a .txt file (or .log, .md, .json...) in File Explorer and choose Open with > Choose another app.\n" +

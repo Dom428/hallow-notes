@@ -107,13 +107,18 @@ namespace HallowNotes
         [DataMember] public string LastFindMask = "*.*";
         [DataMember] public string LastCrashShown = "";
         [DataMember] public double Zoom = 1.0;
-        [OnDeserializing] void D(StreamingContext c) { Look = "follow"; UseHallowAccent = true; FontFamily = ""; FontSize = 13; TabSize = 4; InsertSpaces = true; DetectIndent = true; LineNumbers = true; HighlightLine = true; RestoreSession = true; BackupSeconds = 7; CheckUpdates = true; NewEol = "CRLF"; NewEncoding = "UTF-8"; Recent = new List<string>(); LastFindMask = "*.*"; Zoom = 1.0; }
+        [DataMember] public List<SavedMacro> Macros = new List<SavedMacro>();   // v1.2: named macros
+        [DataMember] public bool CtrlDNext;                                     // v1.2: Ctrl+D selects the next match (VS Code) instead of duplicating
+        [OnDeserializing] void D(StreamingContext c) { Look = "follow"; UseHallowAccent = true; FontFamily = ""; FontSize = 13; TabSize = 4; InsertSpaces = true; DetectIndent = true; LineNumbers = true; HighlightLine = true; RestoreSession = true; BackupSeconds = 7; CheckUpdates = true; NewEol = "CRLF"; NewEncoding = "UTF-8"; Recent = new List<string>(); LastFindMask = "*.*"; Zoom = 1.0; Macros = new List<SavedMacro>(); }
 
         public static string FilePath { get { return Path.Combine(Paths.Dir, "settings.json"); } }
         public static NotesSettings Load() { var s = Json.Load<NotesSettings>(FilePath) ?? new NotesSettings(); s.Fix(); return s; }
         public void Fix()
         {
             if (Recent == null) Recent = new List<string>();
+            if (Macros == null) Macros = new List<SavedMacro>();
+            Macros.RemoveAll(m => m == null || string.IsNullOrWhiteSpace(m.Name));
+            foreach (var m in Macros) if (m.Steps == null) m.Steps = new List<SavedStep>();
             Look = HallowNotes.Look.Normalize(Look);
             if (FontSize < 6 || FontSize > 48) FontSize = 13;
             if (TabSize < 1 || TabSize > 16) TabSize = 4;
@@ -131,6 +136,22 @@ namespace HallowNotes
         }
     }
 
+    // v1.2: a named macro kept in settings.json (what was typed and which editing keys were pressed)
+    [DataContract]
+    public class SavedMacro
+    {
+        [DataMember] public string Name;
+        [DataMember] public List<SavedStep> Steps = new List<SavedStep>();
+        [DataMember] public string Saved = "";
+        [OnDeserializing] void D(StreamingContext c) { Steps = new List<SavedStep>(); Saved = ""; }
+    }
+    [DataContract]
+    public class SavedStep
+    {
+        [DataMember] public string Text;   // typed text, or null for a key
+        [DataMember] public int Key, Mods;
+    }
+
     // one tab in session.json (the text of an unsaved tab is in the backup folder, never in this file)
     [DataContract]
     public class TabSession
@@ -143,6 +164,8 @@ namespace HallowNotes
         [DataMember] public int TabSize;
         [DataMember] public bool InsertSpaces, Dirty;
         [DataMember] public long DiskTicks, DiskSize;   // what the file on disk was when the tab last read or saved it
+        [DataMember] public double ScrollX;             // v1.2: horizontal scroll
+        [DataMember] public List<int> Bookmarks;        // v1.2: bookmarked lines (null in older sessions)
     }
     [DataContract]
     public class SessionData

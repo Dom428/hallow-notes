@@ -1,5 +1,6 @@
 // Hallow Notes - the window's commands: the menu bar and shortcuts, find / replace / find in files, go to line, the text tools,
-// compare, macros, split view, language / encoding / line endings / indentation, the family pipe and status.json, updates.
+// compare (v1.2: + copy changes across), macros (v1.2: + saved by name), bookmarks (v1.2), user-defined languages (v1.2), split view,
+// language / encoding / line endings / indentation, the family pipe and status.json, updates.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -59,16 +60,22 @@ namespace HallowNotes
             return top("_Edit", new[] {
                 Item("Undo", V(v => v.Undo()), false, "Ctrl+Z"), Item("Redo", V(v => v.Redo()), false, "Ctrl+Y"), null,
                 Item("Cut", V(v => v.Cut()), false, "Ctrl+X"), Item("Copy", V(v => v.Copy()), false, "Ctrl+C"), Item("Paste", V(v => v.Paste()), false, "Ctrl+V"), Item("Select all", V(v => v.SelectAll()), false, "Ctrl+A"), null,
-                Item("Duplicate line", V(v => v.DuplicateLines()), false, "Ctrl+D"), Item("Delete line", V(v => v.DeleteLines()), false, "Ctrl+L"), Item("Move line up", V(v => v.MoveLines(true)), false, "Ctrl+Shift+Up"), Item("Move line down", V(v => v.MoveLines(false)), false, "Ctrl+Shift+Down"),
+                Item("Duplicate line", V(v => v.DuplicateLines()), false, S.CtrlDNext ? "Ctrl+Shift+D" : "Ctrl+D"), Item("Delete line", V(v => v.DeleteLines()), false, "Ctrl+L"), Item("Move line up", V(v => v.MoveLines(true)), false, "Ctrl+Shift+Up"), Item("Move line down", V(v => v.MoveLines(false)), false, "Ctrl+Shift+Down"),
                 Item("Join lines", V(v => v.JoinLines()), false, "Ctrl+J"), Item("Toggle comment", V(v => v.ToggleComment()), false, "Ctrl+Q"), null,
                 caseMenu, sort, Item("Remove duplicate lines", V(v => Transform(v, s => TextTools.RemoveDuplicates(s, v.Document.EolText, false), true))), Item("Remove consecutive duplicate lines", V(v => Transform(v, s => TextTools.RemoveDuplicates(s, v.Document.EolText, true), true))),
                 Item("Trim trailing spaces", V(v => Transform(v, TextTools.TrimTrailing, true))), null,
-                Item("Add next occurrence", V(v => v.AddNextOccurrence()), false, "Ctrl+Shift+D"), Item("Add caret above", V(v => v.HandleKey(Key.Up, ModifierKeys.Control | ModifierKeys.Alt)), false, "Ctrl+Alt+Up"), Item("Add caret below", V(v => v.HandleKey(Key.Down, ModifierKeys.Control | ModifierKeys.Alt)), false, "Ctrl+Alt+Down"),
+                Item("Add next occurrence", V(v => v.AddNextOccurrence()), false, S.CtrlDNext ? "Ctrl+D" : "Ctrl+Shift+D"), Item("Add caret above", V(v => v.HandleKey(Key.Up, ModifierKeys.Control | ModifierKeys.Alt)), false, "Ctrl+Alt+Up"), Item("Add caret below", V(v => v.HandleKey(Key.Down, ModifierKeys.Control | ModifierKeys.Alt)), false, "Ctrl+Alt+Down"),
                 Item("Column selection: Alt+drag or Alt+Shift+arrows", null) }); });
-            menuMakers.Add(() => top("_Search", new[] {
+            menuMakers.Add(() => {
+            // v1.2: bookmarks, with a jump list of every bookmarked line
+            var marks = new MenuItem { Header = "Bookmarks" };
+            marks.SubmenuOpened += (o, e) => { if (e.OriginalSource == marks) FillBookmarks(marks); };
+            FillBookmarks(marks);
+            return top("_Search", new[] {
                 Item("Find...", () => ShowFind("find"), false, "Ctrl+F"), Item("Replace...", () => ShowFind("replace"), false, "Ctrl+H"), Item("Find in files...", () => ShowFind("files"), false, "Ctrl+Shift+F"), null,
                 Item("Find next", () => FindNext(true), false, "F3"), Item("Find previous", () => FindNext(false), false, "Shift+F3"), null,
-                Item("Go to line...", ShowGoTo, false, "Ctrl+G"), Item("Go to matching bracket", V(v => v.HandleKey(Key.B, ModifierKeys.Control)), false, "Ctrl+B") }));
+                Item("Go to line...", ShowGoTo, false, "Ctrl+G"), Item("Go to matching bracket", V(v => v.HandleKey(Key.B, ModifierKeys.Control)), false, "Ctrl+B"), null,
+                marks }); });
             menuMakers.Add(() => {
             var view = top("_View", new MenuItem[0]);
             view.SubmenuOpened += (o, e) => { if (e.OriginalSource == view) FillView(view); };
@@ -81,7 +88,7 @@ namespace HallowNotes
             return enc; });
             menuMakers.Add(() => {
             var lang = top("_Language", new MenuItem[0]);
-            lang.SubmenuOpened += (o, e) => { if (e.OriginalSource != lang) return; lang.Items.Clear(); foreach (var l in Languages.All) { var ll = l; lang.Items.Add(Item(l.Name, () => SetLanguage(ll), Active != null && Active.Doc != null && Active.Doc.Lang == l)); } };
+            lang.SubmenuOpened += (o, e) => { if (e.OriginalSource != lang) return; FillLanguages(lang); };
             lang.Items.Add(new MenuItem { Header = "..." });
             return lang; });
             menuMakers.Add(() => {
@@ -95,19 +102,31 @@ namespace HallowNotes
             };
             cmp.Items.Add(new MenuItem { Header = "..." });
             var hashes = new MenuItem { Header = "Hash of the selection" };
-            hashes.Items.Add(Item("SHA-256", () => ShowHash("SHA-256"))); hashes.Items.Add(Item("MD5", () => ShowHash("MD5")));
+            foreach (var hn in TextTools.HashNames) { var h = hn; hashes.Items.Add(Item(h, () => ShowHash(h))); }
             var codec = new MenuItem { Header = "Encode / decode" };
-            foreach (var x in new[] { Item("Base64 encode", V(v => Transform(v, TextTools.Base64Encode, false))), Item("Base64 decode", V(v => Transform(v, TextTools.Base64Decode, false))), Item("URL encode", V(v => Transform(v, TextTools.UrlEncode, false))), Item("URL decode", V(v => Transform(v, TextTools.UrlDecode, false))) }) codec.Items.Add(x);
+            foreach (var x in new[] { Item("Base64 encode", V(v => Transform(v, TextTools.Base64Encode, false))), Item("Base64 decode", V(v => Transform(v, TextTools.Base64Decode, false))), Item("URL encode", V(v => Transform(v, TextTools.UrlEncode, false))), Item("URL decode", V(v => Transform(v, TextTools.UrlDecode, false))),
+                Item("HTML encode (< > & as entities)", V(v => Transform(v, TextTools.HtmlEncode, false))), Item("HTML decode", V(v => Transform(v, TextTools.HtmlDecode, false))) }) codec.Items.Add(x);
             return top("_Tools", new[] {
                 Item("Format JSON", V(v => Transform(v, s => TextTools.JsonFormat(s, v.Document.IndentUnit, false).Replace("\n", v.Document.EolText), false)), false, "Ctrl+Alt+Shift+J"), Item("Minify JSON", V(v => Transform(v, s => TextTools.JsonFormat(s, "", true), false))),
                 Item("Format XML", V(v => Transform(v, s => TextTools.XmlFormat(s, v.Document.IndentUnit, false).Replace("\n", v.Document.EolText), false))), Item("Minify XML", V(v => Transform(v, s => TextTools.XmlFormat(s, "", true), false))), null,
-                codec, hashes, null, cmp }); });
-            menuMakers.Add(() => top("_Macro", new[] {
-                Item("Start / stop recording", ToggleRecord, false, "Ctrl+Shift+R"), Item("Play", () => PlayMacro(1), false, "Ctrl+Shift+P"), Item("Play until the end of the file", () => { if (Active != null && Active.Diff == null) { int n = Macro.PlayToEnd(ActiveView, 100000); Msg("Played the macro " + n + " times."); } }), Item("Play several times...", () => AskNumber("Play the macro how many times?", n => PlayMacro(n))) }));
+                codec, hashes, null, cmp,
+                Item("Compare: copy the change to the right", () => CopyChange(true), false, "Alt+Right"), Item("Compare: copy the change to the left", () => CopyChange(false), false, "Alt+Left") }); });
+            menuMakers.Add(() => {
+            var mac = top("_Macro", new MenuItem[0]);
+            mac.SubmenuOpened += (o, e) => { if (e.OriginalSource == mac) FillMacros(mac); };
+            FillMacros(mac);
+            return mac; });
             menuMakers.Add(() => top("_Settings", new[] { Item("Settings...", () => OpenSettings(null)), Item("Open text files with Hallow Notes (how to)", () => OpenSettings("assoc")) }));
             menuMakers.Add(() => top("_Help", new[] { Item("Keyboard shortcuts", ShowShortcuts, false, "F1"), Item("Check for updates", () => { CheckForUpdate(true); OpenSettings("about"); }), Item("About Hallow Notes", () => OpenSettings("about")) }));
             foreach (var make in menuMakers) m.Items.Add(make());
             return m;
+        }
+        // v1.2: after a setting that changes the shortcuts shown in the menus
+        public void RemakeMenus()
+        {
+            if (menu == null) return;
+            menu.Items.Clear(); foreach (var make in menuMakers) menu.Items.Add(make());
+            FitMenu();
         }
         // the top menus that don't fit the window's width are hidden from the right (they're in "More" then)
         void FitMenu()
@@ -256,6 +275,20 @@ namespace HallowNotes
             if (key == Key.F3 && !ctrl && !alt) { FindNext(!shift); return true; }
             if (key == Key.F1) { ShowShortcuts(); return true; }
             if (key == Key.F8 && Active != null && Active.Diff != null) { Active.Diff.Go(!shift); return true; }
+            // v1.2: compare - Alt+Right / Alt+Left copy the change across, Ctrl+Z undoes the last copy
+            if (Active != null && Active.Diff != null)
+            {
+                if (alt && !ctrl && !shift && (key == Key.Right || key == Key.Left)) { CopyChange(key == Key.Right); return true; }
+                if (ctrl && !alt && !shift && key == Key.Z && Active.Diff.MergeCount > 0 && !findPanel.IsKeyboardFocusWithin) { var err = Active.Diff.UndoMerge(); Msg(err ?? "Undid the last copy."); UpdateStatus(); return true; }
+            }
+            // v1.2: bookmarks (Notepad++'s keys)
+            if (key == Key.F2 && !alt && Active != null && Active.Diff == null)
+            {
+                if (ctrl && shift) ClearBookmarks();
+                else if (ctrl) ToggleBookmark();
+                else NextBookmark(!shift);
+                return true;
+            }
             if (key == Key.Escape && !ctrl && !alt)
             {
                 if (goTo != null && goTo.Visibility == Visibility.Visible) { goTo.Visibility = Visibility.Collapsed; ActiveView.Focus(); return true; }
@@ -267,7 +300,7 @@ namespace HallowNotes
         // ================================================================ find / replace / find in files
         Border findPanel, resultsPanel; TextBox findBox, replaceBox, folderBox, maskBox; ToggleButton caseBtn, wordBtn, regexBtn, inSelBtn; CheckBox subBtn;
         TextBlock findStatus, resultsHeader; FrameworkElement replaceRow, filesRow, findRowButtons, replaceButtons; ListBox resultsList; string findMode = "find";
-        CancellationTokenSource fifStop; Button fifStopBtn; Border goTo; TextBox goToBox; TextBlock goToLabel; Action<int> goToNumber;
+        CancellationTokenSource fifStop; Button fifStopBtn; Border goTo; TextBox goToBox; TextBlock goToLabel; Action<int> goToNumber; Action<string> goToText;
         public readonly SearchOptions Find = new SearchOptions();
 
         static ToggleButton Chip(string text, string tip)
@@ -576,7 +609,8 @@ namespace HallowNotes
                 if (e.Key == Key.Enter)
                 {
                     var txt = goToBox.Text.Trim(); goTo.Visibility = Visibility.Collapsed;
-                    if (goToNumber != null) { int n; if (int.TryParse(txt, out n)) goToNumber(n); }
+                    if (goToText != null) { if (txt.Length > 0) goToText(txt); }
+                    else if (goToNumber != null) { int n; if (int.TryParse(txt, out n)) goToNumber(n); }
                     else GoTo(txt);
                     if (Active != null && Active.Diff == null) ActiveView.Focus(); e.Handled = true;
                 }
@@ -587,16 +621,24 @@ namespace HallowNotes
         public void ShowGoTo()
         {
             if (Active == null || Active.Diff != null) return;
-            EnsureGoTo(); goToNumber = null;
+            EnsureGoTo(); goToNumber = null; goToText = null; goToBox.Width = 160;
             goToLabel.Text = "Go to line (1 - " + Active.Doc.Text.LineCount.ToString("N0") + "), or line:column";
             goToBox.Text = (ActiveView.CaretLine + 1).ToString();
             goTo.Visibility = Visibility.Visible; if (IsLoaded) { goToBox.Focus(); goToBox.SelectAll(); }
         }
         void AskNumber(string label, Action<int> then)
         {
-            EnsureGoTo(); goToNumber = then; goToLabel.Text = label; goToBox.Text = "10";
-            goTo.Visibility = Visibility.Visible; goToBox.Focus(); goToBox.SelectAll();
+            EnsureGoTo(); goToNumber = then; goToText = null; goToBox.Width = 160; goToLabel.Text = label; goToBox.Text = "10";
+            goTo.Visibility = Visibility.Visible; if (IsLoaded) { goToBox.Focus(); goToBox.SelectAll(); }
         }
+        // v1.2: the same card asks for a short text (a macro's name)
+        public void AskText(string label, string initial, Action<string> then)
+        {
+            EnsureGoTo(); goToNumber = null; goToText = then; goToBox.Width = 220; goToLabel.Text = label; goToBox.Text = initial ?? "";
+            goTo.Visibility = Visibility.Visible; if (IsLoaded) { goToBox.Focus(); goToBox.SelectAll(); }
+        }
+        public bool AskVisible { get { return goTo != null && goTo.Visibility == Visibility.Visible; } }
+        public string AskLabel { get { return goToLabel != null ? goToLabel.Text : null; } }
         public void GoTo(string txt)
         {
             var parts = txt.Split(new[] { ':', ',' }, StringSplitOptions.RemoveEmptyEntries); int ln, col = 1;
@@ -637,22 +679,217 @@ namespace HallowNotes
         public Tab Compare(Tab a, Tab b)
         {
             if (a == null || b == null || a.Diff != null || b.Diff != null) return null;
-            var dv = new DiffView(a.Doc.FilePath ?? a.Doc.Name, a.Doc.Text.GetText(), b.Doc.FilePath ?? b.Doc.Name, b.Doc.Text.GetText(), S.FontFamily, S.FontSize * S.Zoom);
+            var dv = new DiffView(a.Doc.FilePath ?? a.Doc.Name, a.Doc.Text.GetText(), a.Doc, b.Doc.FilePath ?? b.Doc.Name, b.Doc.Text.GetText(), b.Doc, S.FontFamily, S.FontSize * S.Zoom);
             return AddDiffTab(dv);
         }
         public Tab AddDiffTab(DiffView dv)
         {
             var t = new Tab { Diff = dv };
+            dv.CopyRequested += toRight => { if (Active != null && Active.Diff == dv) CopyChange(toRight); };
+            dv.Changed += () => { if (Active != null && Active.Diff == dv) UpdateStatus(); };
             MakeHeader(t); Tabs.Add(t); tabStrip.Children.Add(t.Header); Activate(t);
-            Msg("F8 / Shift+F8: next / previous difference");
+            Msg("F8 / Shift+F8: next / previous difference  ·  Alt+Right / Alt+Left: copy the change across");
             return t;
+        }
+        // v1.2: merge - copies the change under the caret into the other side's open tab (one undo step there)
+        public string CopyChange(bool toRight)
+        {
+            if (Active == null || Active.Diff == null) { Msg("Open a compare tab first (Tools > Compare with)."); return "no compare tab"; }
+            var dv = Active.Diff; var target = toRight ? dv.RightDoc : dv.LeftDoc;
+            if (target != null && !Tabs.Any(t => t.Diff == null && t.Doc == target)) { Msg(target.Name + "'s tab was closed - open it again and compare to merge."); return "tab closed"; }
+            var err = dv.CopyChange(toRight);
+            Msg(err ?? "Copied the change to " + target.Name + " (not saved yet; Ctrl+Z here undoes it).");
+            UpdateStatus();
+            return err;
         }
         void CompareWithDisk()
         {
             var t = Active; if (t == null || t.Diff != null || t.Doc.FilePath == null) return;
             string disk;
             try { var l = Encodings.Load(t.Doc.FilePath, null); disk = new PieceTable(l.Buffer).GetText(); } catch (Exception e) { ShowInfo("triangle-exclamation", Crash.NoPaths(e.Message), null); return; }
-            AddDiffTab(new DiffView(t.Doc.FilePath + " (saved)", disk, t.Doc.FilePath + " (yours)", t.Doc.Text.GetText(), S.FontFamily, S.FontSize * S.Zoom));
+            AddDiffTab(new DiffView(t.Doc.FilePath + " (saved)", disk, null, t.Doc.FilePath + " (yours)", t.Doc.Text.GetText(), t.Doc, S.FontFamily, S.FontSize * S.Zoom));
+        }
+
+        // ---- v1.2: bookmarks
+        public bool ToggleBookmark()
+        {
+            if (Active == null || Active.Diff != null) return false;
+            var v = ActiveView; bool on = v.Document.ToggleBookmark(v.CaretLine);
+            foreach (var x in Views) x.Invalidate();
+            Msg(on ? "Bookmarked line " + (v.CaretLine + 1) + " (F2 / Shift+F2 jump between bookmarks)" : "Bookmark removed");
+            SaveSessionSoon(); WriteStatus(false);
+            return on;
+        }
+        public void NextBookmark(bool forward)
+        {
+            if (Active == null || Active.Diff != null) return;
+            var v = ActiveView; int ln = v.Document.NextBookmark(v.CaretLine, forward);
+            if (ln < 0) { Msg("No bookmarks - Ctrl+F2 adds one."); return; }
+            GoToLine(v, ln);
+        }
+        public void ClearBookmarks()
+        {
+            if (Active == null || Active.Diff != null) return;
+            int n = Active.Doc.Bookmarks.Count; if (n == 0) return;
+            var keep = new List<int>(Active.Doc.Bookmarks); var d = Active.Doc;
+            d.ClearBookmarks(); foreach (var x in Views) x.Invalidate();
+            ShowInfo("bookmark", "Removed " + n + (n == 1 ? " bookmark." : " bookmarks."), new KeyValuePair<string, Action>("Undo", () => { d.SetBookmarks(keep); foreach (var x in Views) x.Invalidate(); HideInfo(); SaveSessionSoon(); }));
+            SaveSessionSoon(); WriteStatus(false);
+        }
+        void GoToLine(EditorView v, int ln)
+        {
+            var t = v.Document.Text; ln = Math.Max(0, Math.Min(t.LineCount - 1, ln));
+            v.SetCaret(t.LineStart(ln)); v.ScrollToLine(Math.Max(0, ln - v.VisibleRows / 3), 0); v.EnsureVisible(v.Caret); v.Focus();
+        }
+        // the Bookmarks menu: the commands, then a jump list of every bookmarked line with its text
+        public List<string> BookmarkList()
+        {
+            var res = new List<string>(); if (Active == null || Active.Diff != null) return res;
+            var t = Active.Doc.Text;
+            foreach (var b in Active.Doc.Bookmarks.Take(50))
+            {
+                var s = t.GetText(t.LineStart(b), Math.Min(t.LineEnd(b) - t.LineStart(b), 80)).Trim().Replace("\t", " ");
+                res.Add("Line " + (b + 1) + ":  " + (s.Length == 0 ? "(empty line)" : s));
+            }
+            return res;
+        }
+        void FillBookmarks(MenuItem m)
+        {
+            m.Items.Clear();
+            m.Items.Add(Item("Toggle bookmark", () => ToggleBookmark(), false, "Ctrl+F2"));
+            m.Items.Add(Item("Next bookmark", () => NextBookmark(true), false, "F2"));
+            m.Items.Add(Item("Previous bookmark", () => NextBookmark(false), false, "Shift+F2"));
+            m.Items.Add(Item("Clear all bookmarks", ClearBookmarks, false, "Ctrl+Shift+F2"));
+            var list = BookmarkList();
+            m.Items.Add(new Separator());
+            if (list.Count == 0) m.Items.Add(new MenuItem { Header = "No bookmarks in this tab", IsEnabled = false });
+            var lines = Active != null && Active.Doc != null ? Active.Doc.Bookmarks.ToList() : new List<int>();
+            for (int i = 0; i < list.Count; i++) { int ln = lines[i]; m.Items.Add(Item(list[i].Replace("_", "__"), () => { if (Active != null && Active.Diff == null) GoToLine(ActiveView, ln); })); }
+        }
+
+        // ---- v1.2: languages menu (built-in, user-defined, and the user language files)
+        void FillLanguages(MenuItem lang)
+        {
+            lang.Items.Clear();
+            foreach (var l in Languages.All) { var ll = l; lang.Items.Add(Item(l.Name + (l.User ? "  (user)" : ""), () => SetLanguage(ll), Active != null && Active.Doc != null && Active.Doc.Lang == l)); }
+            lang.Items.Add(new Separator());
+            var udl = new MenuItem { Header = "User-defined languages" };
+            udl.Items.Add(Item("New language file...", () => NewUserLanguage()));
+            udl.Items.Add(Item("Open the languages folder", OpenUserLanguageFolder));
+            udl.Items.Add(Item("Reload language files", () => ReloadUserLanguages()));
+            if (Languages.UserErrors.Count > 0) { udl.Items.Add(new Separator()); foreach (var e in Languages.UserErrors.Take(5)) udl.Items.Add(new MenuItem { Header = e.Replace("_", "__"), IsEnabled = false }); }
+            lang.Items.Add(udl);
+        }
+        public int ReloadUserLanguages()
+        {
+            int n = Languages.LoadUser(Languages.UserDir);
+            // tabs that used a user language get the new definition (or plain text when it's gone)
+            foreach (var t in Tabs.Where(x => x.Diff == null))
+                if (t.Doc.Lang != null && (t.Doc.Lang.User || t.Doc.Lang == Languages.Plain))
+                {
+                    var l = (t.Doc.Lang.User ? Languages.ByName(t.Doc.Lang.Name) : null) ?? Languages.ForFile(t.Doc.FilePath);
+                    if (l != t.Doc.Lang) { t.Doc.Lang = l; t.Doc.Lex.Reset(); }
+                }
+            foreach (var v in Views) v.Invalidate(); UpdateStatus();
+            Msg(n + (n == 1 ? " user language" : " user languages") + " loaded" + (Languages.UserErrors.Count > 0 ? " - " + Languages.UserErrors.Count + " file(s) couldn't be read (Language > User-defined languages)" : ""));
+            return n;
+        }
+        // makes the languages folder and an example file (never overwrites one) and opens it in a tab
+        public string NewUserLanguage()
+        {
+            if (SnapMode) return null;
+            try
+            {
+                var dir = Languages.UserDir; Paths.CheckWrite(Path.Combine(dir, "x")); Directory.CreateDirectory(dir);
+                var f = Path.Combine(dir, "example.lang"); int n = 2;
+                while (File.Exists(f)) f = Path.Combine(dir, "example " + n++ + ".lang");
+                Paths.AtomicWrite(f, Encoding.UTF8.GetBytes(UserLanguages.Example));
+                OpenFile(f, 0, 0, 0);
+                ShowInfo("code", "Edit the name, extensions and words, then save - the language is used right away. Each .lang file in this folder is one language.", null);
+                return f;
+            }
+            catch (Exception e) { ShowInfo("triangle-exclamation", "Couldn't make the language file: " + Crash.NoPaths(e.Message), null); return null; }
+        }
+        void OpenUserLanguageFolder()
+        {
+            if (SnapMode || Paths.TestMode) return;
+            try { Directory.CreateDirectory(Languages.UserDir); Process.Start("explorer.exe", "\"" + Languages.UserDir + "\""); } catch { }
+        }
+
+        // ---- v1.2: the Macro menu: record / play, then the saved macros (play once, N times, to the end; load; manage in Settings)
+        void FillMacros(MenuItem m)
+        {
+            m.Items.Clear();
+            Action<MenuItem> add = x => m.Items.Add(x);
+            add(Item(Macro.Recording ? "Stop recording" : "Start recording", ToggleRecord, Macro.Recording, "Ctrl+Shift+R"));
+            add(Item("Play", () => PlayMacro(1), false, "Ctrl+Shift+P"));
+            add(Item("Play until the end of the file", () => PlayCurrentToEnd()));
+            add(Item("Play several times...", () => AskNumber("Play the macro how many times?", n => PlayMacro(n))));
+            m.Items.Add(new Separator());
+            var save = Item("Save the current macro...", () => AskSaveMacro()); save.IsEnabled = Macro.Steps.Count > 0 && !Macro.Recording; add(save);
+            if (S.Macros.Count > 0)
+            {
+                m.Items.Add(new Separator());
+                foreach (var sm in S.Macros.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var mm = sm; var sub = new MenuItem { Header = sm.Name.Replace("_", "__") };
+                    sub.Items.Add(Item("Play", () => PlaySaved(mm, 1)));
+                    sub.Items.Add(Item("Play several times...", () => AskNumber("Play \"" + mm.Name + "\" how many times?", n => PlaySaved(mm, n))));
+                    sub.Items.Add(Item("Play until the end of the file", () => PlaySaved(mm, -1)));
+                    sub.Items.Add(new Separator());
+                    sub.Items.Add(Item("Make it the current macro (Ctrl+Shift+P)", () => { Macro.LoadFrom(mm); Msg("\"" + mm.Name + "\" is the current macro."); }));
+                    add(sub);
+                }
+            }
+            m.Items.Add(new Separator());
+            add(Item("Manage saved macros...", () => OpenSettings("macros")));
+        }
+        void AskSaveMacro()
+        {
+            if (Macro.Steps.Count == 0 || Macro.Recording) { Msg("Record a macro first (Ctrl+Shift+R)."); return; }
+            AskText("Save the macro as", "Macro " + (S.Macros.Count + 1), name =>
+            {
+                if (S.Macros.Any(x => string.Equals(x.Name, name.Trim(), StringComparison.CurrentCultureIgnoreCase)) && !SnapMode &&
+                    MessageBox.Show(this, "A macro called \"" + name.Trim() + "\" is already saved. Replace it?", "Hallow Notes", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                SaveMacroAs(name, true);
+            });
+        }
+        // keeps the current macro under a name (settings.json); false when the name is taken and replace is false
+        public bool SaveMacroAs(string name, bool replace)
+        {
+            name = (name ?? "").Trim(); if (name.Length == 0 || Macro.Steps.Count == 0) return false;
+            if (name.Length > 60) name = name.Substring(0, 60);
+            int i = S.Macros.FindIndex(x => string.Equals(x.Name, name, StringComparison.CurrentCultureIgnoreCase));
+            if (i >= 0 && !replace) return false;
+            var sm = Macro.ToSaved(name);
+            if (i >= 0) S.Macros[i] = sm; else S.Macros.Add(sm);
+            S.Save(); WriteStatus(false);
+            Msg("Saved the macro \"" + name + "\" (Macro menu).");
+            return true;
+        }
+        public bool RenameMacro(SavedMacro m, string name)
+        {
+            name = (name ?? "").Trim(); if (m == null || name.Length == 0 || name == m.Name) return false;
+            if (S.Macros.Any(x => x != m && string.Equals(x.Name, name, StringComparison.CurrentCultureIgnoreCase))) return false;
+            m.Name = name.Length > 60 ? name.Substring(0, 60) : name; S.Save(); return true;
+        }
+        public void DeleteMacro(SavedMacro m) { if (m != null && S.Macros.Remove(m)) { S.Save(); WriteStatus(false); } }
+        // times: N, or -1 = until the end of the file
+        public int PlaySaved(SavedMacro m, int times)
+        {
+            if (m == null || Active == null || Active.Diff != null || Macro.Recording) return 0;
+            var mac = Macro.From(m); if (mac.Steps.Count == 0) return 0;
+            int n;
+            if (times < 0) n = mac.PlayToEnd(ActiveView, 100000);
+            else { n = Math.Max(1, Math.Min(100000, times)); mac.Play(ActiveView, n); }
+            Msg("Played \"" + m.Name + "\" " + n + (n == 1 ? " time." : " times."));
+            return n;
+        }
+        void PlayCurrentToEnd()
+        {
+            if (Active == null || Active.Diff != null || Macro.Recording) return;
+            if (Macro.Steps.Count == 0) { Msg("No macro yet - Ctrl+Shift+R records one."); return; }
+            int n = Macro.PlayToEnd(ActiveView, 100000); Msg("Played the macro " + n + " times.");
         }
 
         // ---- macros
@@ -689,8 +926,9 @@ namespace HallowNotes
         {
             var text = "Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+W close, Ctrl+Shift+T reopen, Ctrl+Tab next tab\n" +
                 "Edit: Ctrl+D duplicate, Ctrl+L delete line, Ctrl+Shift+Up/Down move lines, Ctrl+J join, Ctrl+Q comment, Ctrl+U / Ctrl+Shift+U case\n" +
-                "Carets: Ctrl+click add, Alt+drag or Alt+Shift+arrows column, Ctrl+Alt+Up/Down add above/below, Ctrl+Shift+D next occurrence, Esc one caret\n" +
-                "Search: Ctrl+F find, Ctrl+H replace, Ctrl+Shift+F find in files, F3 / Shift+F3, Ctrl+G go to line, Ctrl+B bracket\n" +
+                "Carets: Ctrl+click add, Alt+drag or Alt+Shift+arrows column, Ctrl+Alt+Up/Down add above/below, " + (S.CtrlDNext ? "Ctrl+D next occurrence (Ctrl+Shift+D duplicates)" : "Ctrl+Shift+D next occurrence") + ", Esc one caret\n" +
+                "Search: Ctrl+F find, Ctrl+H replace, Ctrl+Shift+F find in files, F3 / Shift+F3, Ctrl+G go to line, Ctrl+B bracket  ·  Bookmarks: Ctrl+F2 toggle, F2 / Shift+F2 next / previous\n" +
+                "Compare: F8 / Shift+F8 next / previous change, Alt+Right / Alt+Left copy it across, Ctrl+Z undo the copy\n" +
                 "View: Alt+Z wrap, Ctrl+\\ split, Ctrl+wheel or Ctrl++ / Ctrl+- zoom, Ctrl+0 reset  ·  Macro: Ctrl+Shift+R record, Ctrl+Shift+P play";
             ShowInfo("keyboard", text, null);
         }
@@ -784,7 +1022,7 @@ namespace HallowNotes
                 { "app", "Notes" }, { "version", Program.Version }, { "updated", Family.Time(DateTime.Now) }, { "running", !exiting },
                 { "windows", 1 }, { "tabs", Tabs.Count }, { "unsavedTabs", docs.Count(t => t.Doc.IsDirty) }, { "untitledTabs", docs.Count(t => t.Doc.FilePath == null) },
                 { "compareTabs", Tabs.Count(t => t.Diff != null) }, { "largeFiles", docs.Count(t => t.Doc.IsLarge) }, { "splitView", Split },
-                { "macroRecording", Macro.Recording }, { "findInFilesRunning", FindInFilesRunning }, { "findIndex", File.Exists(Paths.FindIndex) },
+                { "macroRecording", Macro.Recording }, { "savedMacros", S.Macros.Count }, { "bookmarks", docs.Sum(t => t.Doc.Bookmarks.Count) }, { "userLanguages", Languages.All.Count(l => l.User) }, { "findInFilesRunning", FindInFilesRunning }, { "findIndex", File.Exists(Paths.FindIndex) },
                 { "look", Look.IsLight ? "light" : "dark" }, { "lastCrash", Crash.Last().HasValue ? Family.Time(Crash.Last().Value) : null } });
         }
         public void WriteStatus(bool force)

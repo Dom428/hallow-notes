@@ -1,14 +1,33 @@
 # Hallow Notes
 
 A Notepad++-style text and code editor for Windows 11 - tabs that come back next time (unsaved ones included), highlighting for
-14 languages, several carets and column selection, find / replace with regular expressions, find in files, compare two files,
-JSON / XML formatting and the usual line tools - with **its own editor control**: a piece table drawn line by line with
+27 languages (and your own, from a small text file), several carets and column selection, find / replace with regular
+expressions, find in files, compare and merge two files, bookmarks, saved macros, JSON / XML formatting and the usual line tools - with **its own editor control**: a piece table drawn line by line with
 `GlyphRun`s, so a 200 MB log opens in about half a second and typing in a 100,000-line file stays well under a frame. No
 third-party libraries; built with the C# compiler that ships with Windows. Part of the Hallow family (the family pipe,
 `status.json`, `theme.json` light / dark + accent, crash reports on this PC, updates from GitHub that ask first, `--snap`).
 
 It's a normal windowed app with no tray icon. The first `HallowNotes.exe` owns the window and answers the family pipe; starting
 it again (`HallowNotes.exe file.txt:120`, "Open with", drag and drop) hands the file to that window as a new tab.
+
+**New in 1.2:**
+- **Compare and merge**: the compare tab has a quiet toolbar - previous / next change, **Copy to left / Copy to right** (Alt+Left /
+  Alt+Right) that copy the change under the caret into the other open tab (one undo step there; Ctrl+Z in the compare tab undoes
+  the last copy), and Refresh. Comparing with the saved file lets you copy the saved lines back into yours (= revert one change);
+  the file on disk is never written. The compare follows edits made in the tabs.
+- **27 languages** (13 new: Java, Go, Rust, PHP, Ruby, Bash / shell, TOML, Kotlin, Swift, Dart, Dockerfile, Makefile, Perl; files
+  without an extension like `Dockerfile`, `Makefile`, `Gemfile` are recognised by name) and **user-defined languages**: a
+  `name = ...` / `extensions = ...` / `keywords = ...` text file per language in `%APPDATA%\HallowNotes\languages\*.lang`
+  (Language > User-defined languages > New language file makes an example; saving it applies it right away).
+- **Saved macros**: Macro > Save the current macro (by name, kept in settings.json); every saved macro plays once, N times or to
+  the end of the file from the Macro menu, or becomes the current macro (Ctrl+Shift+P); Settings > Macros renames, plays and
+  deletes them (deleting asks first).
+- **Bookmarks** (Notepad++'s keys): Ctrl+F2 toggles, F2 / Shift+F2 jump, Ctrl+Shift+F2 clears (with Undo); Search > Bookmarks
+  lists every bookmarked line with its text to jump to. They move with the text and come back with the session.
+- **HTML encode / decode** and **SHA-1 / SHA-512** next to Base64, URL, SHA-256 and MD5.
+- **Ctrl+D the VS Code way** (Settings > Editor > Keys, off by default so Notepad++'s Ctrl+D = duplicate keeps working): Ctrl+D
+  selects the word, then each next match, and typing goes to all of them; Ctrl+Shift+D then duplicates.
+- The session also keeps the horizontal scroll position and the bookmarks of every tab.
 
 **New in 1.1:** a cleaner, calmer look matching Hallow Hub - one quiet surface for the menu, tabs, find panel and status bar (no
 lines between them), text tabs with the accent underline (close button on the open tab and under the mouse), find / More (⋯) /
@@ -38,7 +57,8 @@ WPF's own composition and the GPU come on top (normally ~1 frame). A cold read o
   path, show in folder, compare with the current tab.
 - **Session restore like Notepad++**: every unsaved tab is copied to `%LOCALAPPDATA%\HallowNotes\backup` every 7 seconds (your
   choice: 3-60) and when the app closes, so closing never asks and never loses text. Next start reopens every tab - files from
-  disk, unsaved text from the backups - with its caret, encoding, line endings, language and indentation. A backup is deleted
+  disk, unsaved text from the backups - with its caret, scroll position (v1.2: horizontal too), bookmarks, encoding, line endings,
+  language and indentation. A backup is deleted
   when the tab is saved or closed without saving. A backup that no session mentions (the app was stopped between a backup and the
   session write) is reopened as an unsaved tab. Turn it off in Settings and closing asks about each unsaved tab instead.
 - Recent files (15), drag and drop files onto the window, `HallowNotes.exe file.txt:120[:5]` or `-n120 file.txt` opens at a line.
@@ -57,7 +77,11 @@ WPF's own composition and the GPU come on top (normally ~1 frame). A cold read o
 - **Several carets**: Ctrl+click adds one, Ctrl+Alt+Up / Down add above / below, Ctrl+Shift+D adds the next occurrence of the
   selection (or the word), **Alt+drag or Alt+Shift+arrows make a column selection**. Typing, Backspace, Delete, Enter, Tab, paste,
   case changes and cut / copy work on every caret, and an edit at several carets is one undo step that puts all the carets back.
-  Copy with N selections + paste with N carets gives one piece each.
+  Copy with N selections + paste with N carets gives one piece each. Settings > Editor > Keys can make **Ctrl+D** select the next
+  match the VS Code way (Ctrl+Shift+D then duplicates); it's off by default, so Ctrl+D duplicates like Notepad++.
+- **Bookmarks** (v1.2): Ctrl+F2 toggles one on the caret's line (an accent mark in the gutter), F2 / Shift+F2 jump to the next /
+  previous (wrapping around), Ctrl+Shift+F2 clears them (Undo in the info bar). Search > Bookmarks lists each bookmarked line with
+  its text; click one to jump there. They move with the text when lines are added or removed and are kept in the session.
 - Line tools: duplicate (Ctrl+D), delete (Ctrl+L), move up / down (Ctrl+Shift+Up / Down), join (Ctrl+J), toggle comment (Ctrl+Q),
   UPPER / lower / Title case, sort (ascending, descending, ignoring case, numbers), remove duplicate / consecutive duplicate lines,
   trim trailing spaces, indent / outdent (Tab / Shift+Tab).
@@ -89,12 +113,51 @@ the edited line until the states match the old ones again (typing a letter = 1-2
 | Batch | .bat .cmd | REM / `::` comments, `:labels`, `%vars%` / `%%a` / `!delayed!` (also inside quotes), keywords, switches |
 | SQL | .sql | keywords and types (any case), `--` and `/* */`, strings |
 | Markdown | .md .markdown | headings, emphasis, inline code, code fences, links, quotes, list markers |
-| INI | .ini .cfg .inf .reg .toml .properties .editorconfig .gitconfig | sections, keys, values, comments |
+| INI | .ini .cfg .inf .reg .properties .editorconfig .gitconfig | sections, keys, values, comments |
 | YAML | .yml .yaml | keys, list dashes, strings, numbers, booleans, anchors / tags, comments, `---` |
 | Lua | .lua | keywords, built-ins, `--[[ ]]` comments, `[[ ]]` strings |
 | C / C++ | .c .h .cpp .hpp .cc .cxx .inl .ino | keywords, types, `#include` / `#define` lines, comments, strings |
+| Java (1.2) | .java .groovy .gradle | keywords, types, `@Annotations`, `"""` text blocks, comments, method calls |
+| Go (1.2) | .go | keywords, built-in types and functions, `` `raw` `` strings over lines |
+| Rust (1.2) | .rs | keywords, types, `#[attributes]`, `macro!` calls, `'c'` chars vs `'a` lifetimes |
+| PHP (1.2) | .php .phtml | keywords, `$variables`, `//` `#` `/* */` comments, common functions |
+| Ruby (1.2) | .rb .rake .gemspec, Gemfile, Rakefile | keywords, `@ivars`, `$globals`, `=begin` / `=end` comments |
+| Bash / shell (1.2) | .sh .bash .zsh, .bashrc, .profile | keywords, `$VAR` `${x}` `$1` `$#` `$?` `$(...)`, `-options`, common commands |
+| TOML (1.2) | .toml, Cargo.lock | tables, keys, values, `"""` / `'''` strings over lines, `#` comments (`.toml` was INI before) |
+| Kotlin (1.2) | .kt .kts | keywords, types, `@Annotations`, `"""` strings over lines |
+| Swift (1.2) | .swift | keywords, types, `@attributes`, `#if` lines, `"""` strings over lines |
+| Dart (1.2) | .dart | keywords, types, `@annotations`, `'''` / `"""` strings, `$interpolation` |
+| Dockerfile (1.2) | Dockerfile, Containerfile, *.dockerfile | instructions (any case), `$VARS`, strings, comments |
+| Makefile (1.2) | Makefile, GNUmakefile, .mk .mak | `ifeq` / `endif` / `include`..., `$(VAR)`, `$@` `$<`, comments |
+| Perl (1.2) | .pl .pm | keywords and built-ins, `$scalars`, `=pod` / `=cut` blocks, comments |
 
 Files past 20 MB open as plain text (no highlighting, wrap or minimap), like Notepad++ does.
+
+**User-defined languages (1.2).** Any other language can be added as a small text file, one per language, in
+`%APPDATA%\HallowNotes\languages\<name>.lang` (Language > User-defined languages > **New language file** writes an example and
+opens it; saving a `.lang` file in that folder applies it right away; "Reload language files" picks up files copied there). The
+format is `key = value` lines (`#` starts a comment); only `name` and `extensions` (or `files`) are needed:
+
+```
+name = Lantern Script
+extensions = .lan .lantern
+files = Lanternfile
+keywords = if then else end while for in function return local and or not
+types = number string bool list
+constants = true false nil
+line comment = --
+block comment = --[[ ]]
+strings = " '
+escape = \
+multi-line string = [[ ]]
+case insensitive = no
+variables = $
+decorators = @
+preprocessor = no
+```
+
+A user language is listed in the Language menu, takes over its extensions from the built-in ones, and a file that can't be read is
+named in the Language menu and Settings > Editor (it never stops the app).
 
 ### Find, replace, find in files
 - **Find** (Ctrl+F) searches as you type from the caret and marks every match in the visible lines; Enter / F3 next, Shift+Enter /
@@ -121,15 +184,27 @@ Files past 20 MB open as plain text (no highlighting, wrap or minimap), like Not
 ### Tools
 Format / minify **JSON** (its own tokenizer: key order, number spelling and escapes are kept; JSONC comments kept when formatting;
 errors say where) and **XML** (the framework's reader / writer, DTDs ignored, the original declaration kept) - on the selection or
-the whole file, with the document's indent and line endings. Base64 and URL encode / decode (UTF-8). **SHA-256 / MD5** of the
-selection or the file (shown with a Copy button). **Compare** (side by side, Myers' O(ND) diff in linear space): with another tab,
-or with the saved file on disk; equal lines lined up with filler rows, changed / added / removed colours, F8 / Shift+F8 jump
-between differences, both sides scroll together.
+the whole file, with the document's indent and line endings. Base64, URL and (1.2) **HTML entity** encode / decode (UTF-8).
+**SHA-256 / SHA-1 / SHA-512 / MD5** of the selection or the file (shown with a Copy button). **Compare** (side by side, Myers' O(ND)
+diff in linear space): with another tab, or with the saved file on disk; equal lines lined up with filler rows, changed / added /
+removed colours, F8 / Shift+F8 jump between differences, both sides scroll together.
+
+**Merge (1.2):** the compare tab's toolbar has previous / next change, **Copy to left** / **Copy to right** (Alt+Left / Alt+Right)
+and Refresh. Clicking a line on either side picks the change; copying replaces the other side's lines of that change in its open
+tab (one undo step there, the tab becomes unsaved; Ctrl+Z in the compare tab undoes the last copy) and the compare is redone.
+Edits made in the tabs show up when you come back to the compare tab. When comparing with the saved file, only your side takes
+changes (copying the saved lines into yours reverts that change); the file on disk is never written. If a compared tab was closed,
+copying into it is refused.
 
 ### Macros
 Ctrl+Shift+R starts and stops recording what you type and the editing keys you press (arrows, Home / End, Enter, Backspace,
 Ctrl+ shortcuts handled by the editor...); Ctrl+Shift+P plays it; also "play until the end of the file" and "play N times".
 Playback goes through the same code as the keyboard, so it works with several carets and undoes like typing.
+
+**Saved macros (1.2):** Macro > **Save the current macro** asks for a name and keeps it in `settings.json` (a name that's taken
+asks before replacing). Each saved macro has its own submenu in the Macro menu: Play, Play several times, Play until the end of the
+file, Make it the current macro (Ctrl+Shift+P). **Settings > Macros** lists them with their steps (`type "- ", Down, Home`): rename
+in place, play, delete (asks first; it can't be undone).
 
 ## Keyboard
 
@@ -141,13 +216,15 @@ Playback goes through the same code as the keyboard, so it works with several ca
 | Ctrl+D / L / J / Q | duplicate, delete line, join, toggle comment |
 | Ctrl+Shift+Up / Down | move lines |
 | Ctrl+U / Ctrl+Shift+U | lower / UPPER case |
-| Ctrl+click, Ctrl+Alt+Up / Down, Ctrl+Shift+D | add a caret, above / below, next occurrence |
+| Ctrl+click, Ctrl+Alt+Up / Down, Ctrl+Shift+D | add a caret, above / below, next occurrence (Ctrl+D with the VS Code setting) |
+| Ctrl+F2, F2 / Shift+F2, Ctrl+Shift+F2 | toggle a bookmark, next / previous bookmark, clear them |
 | Alt+drag, Alt+Shift+arrows | column selection |
 | Esc | back to one caret |
 | Ctrl+B | matching bracket |
 | Alt+Z, Ctrl+\\, Ctrl+wheel / Ctrl++ / Ctrl+- / Ctrl+0 | wrap, split view, zoom |
 | Ctrl+Shift+R / Ctrl+Shift+P | record / play a macro |
 | F8 / Shift+F8 | next / previous difference (compare tab) |
+| Alt+Right / Alt+Left, Ctrl+Z | copy the change to the right / left, undo the last copy (compare tab) |
 | Insert | overwrite mode |
 | F1 | the shortcuts in the info bar |
 
@@ -163,7 +240,9 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
 - **No code folding, no auto-complete / IntelliSense, no language servers, no plugins, no spell check.** Highlighting is lexical
   (no semantic colours): JavaScript regex literals and C++ raw strings aren't recognised, HTML's `<script>` / `<style>` contents
   are plain, Markdown is line-based (no setext headings or nested emphasis), YAML block scalars are plain.
-- Only the listed 14 languages + plain text; no user-defined languages or themes beyond light / dark + the accent.
+- The listed 27 languages + plain text, and user-defined ones (keywords, comments, strings, numbers - no folding, no themes beyond
+  light / dark + the accent). Shell heredocs, Ruby / Perl regex literals and `%w()` forms, PHP mixed with HTML, and string
+  interpolation inside strings aren't coloured.
 - Word wrap scrolls by logical line on the scroll bar (the thumb isn't proportional to wrapped rows); lines past 1,000,000
   characters are drawn cut (editing still works); right-to-left text and complex scripts aren't shaped (each character takes a
   cell); an IME composition window isn't positioned at the caret.
@@ -172,10 +251,13 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
   the text (fast, but undo keeps the old copy in memory). Find in files reads files up to 64 MB.
 - Encodings: UTF-8, UTF-16 LE / BE, Windows-1252 only (no Shift-JIS, GB2312, UTF-32 or other code pages); detection can't tell
   Windows-1252 from other 8-bit code pages.
-- Macros record keys and typing, not menu commands or find / replace; they aren't saved between sessions.
+- Macros record keys and typing, not menu commands or find / replace. Saved macros store keys, so a macro saved with Ctrl+D plays
+  whatever Ctrl+D means at the time (the Keys setting).
 - No print, no tab drag-to-reorder or tear-off windows, one window per instance, no sessions other than "the last one",
   no "file changed" detection for files on network drives that don't update timestamps.
-- Compare is line-based (no inline word highlights, no merge buttons, no 3-way).
+- Compare is line-based (no inline word highlights, no 3-way); merging copies one whole change at a time (no "copy all"), and a
+  copied change takes the target file's line ending for its lines. Bookmarks are per line (Enter at the start of a bookmarked line
+  pushes it down with its text; deleting the line moves it to the line that takes its place).
 - Dragging selected text inside the editor isn't supported (cut / paste).
 
 ## Privacy and safety
@@ -186,7 +268,8 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
   `open <file>` is the only thing that comes in.
 - Crash reports (`%APPDATA%\HallowNotes\crashes`, newest 20) hold what broke with paths scrubbed (`<path>`), never your text.
   A crash first copies unsaved tabs to the backup folder.
-- `session.json` holds paths and caret positions; the text of unsaved tabs is only in the backup files.
+- `session.json` holds paths, caret / scroll positions and bookmarked line numbers; the text of unsaved tabs is only in the backup
+  files. Saved macros (what you typed while recording) are in `settings.json`; user languages in `%APPDATA%\HallowNotes\languages`.
 - No registry writes, no admin, no service. The installer only adds shortcuts and the per-user Apps entry.
 
 ## Developer notes
@@ -194,17 +277,23 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
 - `.\build.ps1` builds `HallowNotes.exe` (+ `HallowNotes.exe.config`, WPF's per-monitor DPI switch; the embedded `app.manifest` is
   per-monitor DPI aware v2 like Hallow Capture 1.1) with `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` (C# 5, .NET 4.8,
   WPF built in code, `Theme.xaml` loaded at runtime), and copies both into `package\`.
-- `.\build.ps1 -Tests` also builds `tests\NotesTests.exe`: 418 checks - piece table (6,000 random edits vs a StringBuilder),
+- `.\build.ps1 -Tests` also builds `tests\NotesTests.exe` (`NotesTests.cs` + `NotesTests12.cs`): 637 checks - piece table (6,000 random edits vs a StringBuilder),
   undo / redo / dirty, editing keys, several carets and column selection, every lexer on samples (+ no lexer throws in any
   state), incremental re-lex vs a fresh lex, find / replace / regex / block boundaries, encodings round trip and detection, line
   endings, diff (300 random cases vs LCS), JSON / XML, text tools and hashes, macros, session backup / restore of unsaved text,
   command-line parsing, find in files with a generated Hallow Find index, wrapping / hit testing / split view / zoom, the pipe and
-  status.json (no paths, no text), typing latency in 100,000 lines and a generated 200 MB file (`--quick`: 20 MB).
+  status.json (no paths, no text), typing latency in 100,000 lines and a generated 200 MB file (`--quick`: 20 MB); 1.2: the 13 new
+  lexers on samples, user language files (parse, load, override, errors, save-to-apply), bookmarks moving with edits, merge (every
+  case of ReplaceLines, Alt+Left / Right, undo, refresh, closed tab, saved-file side, 200 random pairs made equal), saved macros
+  (save / replace / rename / delete / play N times / to the end, settings.json round trip, 1.1 settings), HTML encode / decode,
+  SHA-1 / SHA-512, the Ctrl+D setting, and the session keeping bookmarks and both scroll positions (and a 1.1 session.json).
+  `--only=<section>` runs one section.
   Everything it writes is inside `HALLOW_NOTES_TESTDIR` (a temp folder, refused elsewhere), the clipboard is a fake, no window is
   shown, and the folder is removed file by file.
 - `HallowNotes.exe --snap <folder>` draws code (dirty tabs, highlighting, minimap), find / replace, find-in-files results,
   compare, split view with whitespace and the "changed on disk" bar, at 1280 and 900 px, dark and light; every Settings page in
-  both looks; and one picture per language - from made-up text only, with a fake clipboard and nothing saved.
+  both looks; and one picture per language - from made-up text only, with a fake clipboard and nothing saved. 1.2 adds merge
+  (1280 / 560), bookmarks, the save-a-macro prompt, Settings > Macros, the whole Editor page and a user-defined language.
 - `tools\gen-icons.ps1` copies the Font Awesome path data it needs from the sibling apps' `Icons.g.cs` (nothing downloaded);
   `tools\make-icon.ps1` draws `src\hallow.ico`.
 - Source map: `TextModel.cs` (piece table, snapshots), `Document.cs` (undo groups, files), `Encodings.cs`, `Lexers.cs` +
@@ -218,7 +307,8 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
 
 - **Hallow Hub**: add `"Notes"` to `FamilyTray.Newer` and `FamilyTray.Windowed` (no tray icon, starts with its window, no
   `--tray`); an icon (`file-lines`) and description ("A fast text and code editor: tabs, highlighting, find in files") in
-  `FamilyPage`; a card reading `status.json` (`tabs`, `unsavedTabs`, `compareTabs`, `largeFiles`, `macroRecording`,
+  `FamilyPage`; a card reading `status.json` (`tabs`, `unsavedTabs`, `compareTabs`, `largeFiles`, `macroRecording`, 1.2:
+  `savedMacros`, `bookmarks`, `userLanguages`,
   `findInFilesRunning`, `lastCrash`). The `menu` / `invoke` answer already follows the family format.
 - **Hallow Setup**: a `HallowApp { Name = "Notes", Icon = "file-lines", Desc = ... }` entry pointing at `Dom428/hallow-notes`;
   treat it like Files / Browser (`NoTray`, no Start-with-Windows); uninstall with `--cmd quit` first (`QuitByCmdFirst`) and wait

@@ -50,7 +50,53 @@ namespace HallowNotes
         public Document(PieceTable t)
         {
             Text = t; Lex = new LexCache(this); Lang = Languages.Plain;
-            Text.Changed += c => { Lex.OnChange(c); var h = Changed; if (h != null) h(c); CheckDirty(); };
+            Text.Changed += c => { Lex.OnChange(c); ShiftBookmarks(c); var h = Changed; if (h != null) h(c); CheckDirty(); };
+        }
+
+        // ---- v1.2: bookmarks (line numbers, sorted; they move with the text when lines are added or removed above them)
+        public readonly List<int> Bookmarks = new List<int>();
+        public event Action BookmarksChanged;
+        void BookmarksDone() { var h = BookmarksChanged; if (h != null) h(); }
+        void ShiftBookmarks(ChangeInfo c)
+        {
+            if (Bookmarks.Count == 0 || (c.LinesInserted == 0 && c.LinesRemoved == 0)) return;
+            // lines inserted at the very start of a line push that line (and its bookmark) down
+            bool pushed = c.RemovedLen == 0 && c.Line < Text.LineCount && Text.LineStart(c.Line) == c.Pos;
+            for (int i = 0; i < Bookmarks.Count; i++)
+            {
+                int b = Bookmarks[i];
+                if (pushed && b == c.Line) { Bookmarks[i] = b + c.LinesInserted; continue; }
+                if (b <= c.Line) continue;
+                if (b <= c.Line + c.LinesRemoved) Bookmarks[i] = c.Line;   // its line was joined into the edited one
+                else Bookmarks[i] = b + c.LinesInserted - c.LinesRemoved;
+            }
+            FixBookmarks();
+        }
+        void FixBookmarks()
+        {
+            int max = Text.LineCount - 1;
+            var fixedList = Bookmarks.Where(b => b >= 0 && b <= max).Distinct().OrderBy(b => b).ToList();
+            Bookmarks.Clear(); Bookmarks.AddRange(fixedList);
+        }
+        public bool HasBookmark(int line) { return Bookmarks.BinarySearch(line) >= 0; }
+        public bool ToggleBookmark(int line)
+        {
+            if (line < 0 || line >= Text.LineCount) return false;
+            int i = Bookmarks.BinarySearch(line);
+            bool on = i < 0;
+            if (on) Bookmarks.Insert(~i, line); else Bookmarks.RemoveAt(i);
+            BookmarksDone();
+            return on;
+        }
+        public void SetBookmarks(IEnumerable<int> lines) { Bookmarks.Clear(); if (lines != null) Bookmarks.AddRange(lines); FixBookmarks(); BookmarksDone(); }
+        public void ClearBookmarks() { if (Bookmarks.Count == 0) return; Bookmarks.Clear(); BookmarksDone(); }
+        // the next (or previous) bookmark after line, wrapping around; -1 when there are none
+        public int NextBookmark(int line, bool forward)
+        {
+            if (Bookmarks.Count == 0) return -1;
+            if (forward) { foreach (var b in Bookmarks) if (b > line) return b; return Bookmarks[0]; }
+            for (int i = Bookmarks.Count - 1; i >= 0; i--) if (Bookmarks[i] < line) return Bookmarks[i];
+            return Bookmarks[Bookmarks.Count - 1];
         }
 
         public string Name
@@ -162,7 +208,7 @@ namespace HallowNotes
             Text.Reset(l.Buffer);
             Encoding = l.Encoding; Eol = l.Eol; CrOnly = l.CrOnly; Binary = l.Binary;
             undo.Clear(); redo.Clear(); savePoint = Clean;
-            Lex.Reset(); Stamp();
+            Lex.Reset(); Stamp(); FixBookmarks();
             var h = Changed; if (h != null) h(new ChangeInfo { Pos = 0, InsertedLen = Text.Length, LinesInserted = Text.LineCount - 1 });
             wasDirty = true; CheckDirty();   // always tells the tab (it's clean now)
         }

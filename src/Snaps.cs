@@ -1,6 +1,7 @@
 // Hallow Notes - "--snap <folder>": the main views drawn to PNGs in dark and light from made-up text only (nothing is read from or
 // written to disk except the PNGs, no pipe, no settings, a fake clipboard): code with highlighting and dirty tabs, find / replace,
-// find in files results, compare, split view, settings, and one picture per language (dark).
+// find in files results, compare, split view, settings, and one picture per language (dark); v1.2: merge, bookmarks, saving a macro,
+// the macros page and a user-defined language.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -59,13 +60,39 @@ namespace HallowNotes
                 Save(nw, Path.Combine(dir, "goto-" + look + "-900.png"), 900, 620);
                 // settings
                 var sw0 = Seeded(false);
-                foreach (var page in new[] { "general", "editor", "session", "assoc", "about" })
+                sw0.S.Macros.Add(new SavedMacro { Name = "Bullet list", Steps = { new SavedStep { Text = "- " }, new SavedStep { Key = (int)System.Windows.Input.Key.Down }, new SavedStep { Key = (int)System.Windows.Input.Key.Home } } });
+                sw0.S.Macros.Add(new SavedMacro { Name = "Wrap in quotes", Steps = { new SavedStep { Text = "\"" }, new SavedStep { Key = (int)System.Windows.Input.Key.End }, new SavedStep { Text = "\"," }, new SavedStep { Key = (int)System.Windows.Input.Key.Down }, new SavedStep { Key = (int)System.Windows.Input.Key.Home } } });
+                foreach (var page in new[] { "general", "editor", "session", "macros", "assoc", "about" })
                 {
                     var s = new SettingsWindow(sw0); s.Go(page);
                     Save(s, Path.Combine(dir, "settings-" + page + "-" + look + ".png"), 820, 620);
                 }
                 var sn = new SettingsWindow(sw0); sn.Go("editor");
                 Save(sn, Path.Combine(dir, "settings-editor-" + look + "-640.png"), 640, 480);
+                sn = new SettingsWindow(sw0); sn.Go("editor");
+                Save(sn, Path.Combine(dir, "settings-editor-" + look + "-tall.png"), 820, 1080);   // v1.2: the whole page (Keys, user languages)
+                sn = new SettingsWindow(sw0); sn.Go("macros");
+                Save(sn, Path.Combine(dir, "settings-macros-" + look + "-640.png"), 640, 480);
+                // v1.2: compare with a change copied across (toolbar: previous / next, copy to left / right, refresh), wide and narrow
+                foreach (var wide in new[] { 1280, 560 })
+                {
+                    var cw = Seeded(false);
+                    var a = new Document(Sample.CsOld) { FilePath = Root + "Program.v1.cs" }; var b = new Document(Sample.Cs) { FilePath = Root + "Program.cs" };
+                    var ct = cw.Compare(cw.AddTab(a, false), cw.AddTab(b, false));
+                    ct.Diff.Go(true); cw.CopyChange(false); ct.Diff.Go(true);
+                    Save(cw, Path.Combine(dir, "merge-" + look + "-" + wide + ".png"), wide, wide == 1280 ? 800 : 520);
+                }
+                // v1.2: bookmarks in the gutter (with the jump list's text in the info bar) and saving a macro by name
+                var bw = Seeded(false);
+                var bv = bw.ActiveView;
+                foreach (var ln in new[] { 4, 9, 16 }) { bv.SetCaret(bv.Document.Text.LineStart(ln)); bw.ToggleBookmark(); }
+                bv.ScrollToLine(0, 0);
+                bw.ShowInfo("bookmark", "Bookmarks:  " + string.Join("   ", bw.BookmarkList()), null);
+                Save(bw, Path.Combine(dir, "bookmarks-" + look + "-900.png"), 900, 620);
+                var mw = Seeded(false);
+                mw.Macro.Steps.Add(new MacroStep { Text = "- " });
+                mw.AskText("Save the macro as", "Bullet list", null);
+                Save(mw, Path.Combine(dir, "macro-save-" + look + "-560.png"), 560, 520);
             }
             // one per language (dark)
             Look.IsLight = false; Program.LoadTheme(app);
@@ -74,7 +101,16 @@ namespace HallowNotes
                 var w = new MainWindow(new NotesSettings(), true);
                 var d = new Document(kv.Value) { FilePath = Root + kv.Key }; d.Lang = Languages.ForFile(kv.Key); d.Stamp();
                 w.AddTab(d, true);
-                Save(w, Path.Combine(dir, "lang-" + Path.GetExtension(kv.Key).TrimStart('.') + ".png"), 900, 520);
+                var ext = Path.GetExtension(kv.Key).TrimStart('.'); if (ext == "") ext = kv.Key.ToLowerInvariant();   // Dockerfile, Makefile
+                Save(w, Path.Combine(dir, "lang-" + ext + ".png"), 900, 520);
+            }
+            // v1.2: a user-defined language (made from the example file, in memory only)
+            {
+                string err; var ul = UserLanguages.Parse(UserLanguages.Example, out err);
+                var w = new MainWindow(new NotesSettings(), true);
+                var d = new Document("-- a made-up language from a .lang file\nlocal function glow(level)\n  if level > 50 and not dim then\n    return \"warm\" .. $name\n  end\n  --[[ a block\n       comment ]]\n  return [[multi\nline]], true, nil\nend\n@lantern glow(80)\n") { FilePath = Root + "glow.lan", Lang = ul };
+                w.AddTab(d, true);
+                Save(w, Path.Combine(dir, "lang-user.png"), 900, 520);
             }
             app.Shutdown();
         }
@@ -164,6 +200,20 @@ namespace HallowNotes
             { "deploy.yml", "# lantern deploy\n---\nname: Lantern build\non: [push]\njobs:\n  build:\n    runs-on: windows-latest\n    steps:\n      - name: \"Build\"\n        run: ./build.ps1 -Tests\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n          lfs: false\n    anchors: &defaults\n      retries: 3\n" },
             { "glow.lua", "-- lantern glow\nlocal Lamp = {}\n--[[ block\n     comment ]]\nfunction Lamp.glow(self, hours)\n  local s = [[multi\nline]]\n  if hours > 2.5 and not self.off then\n    print(\"warm\", 'amber', 0x1F)\n  end\n  return nil\nend\n" },
             { "lamp.c", "#include <stdio.h>\n#define LEVEL 80\n/* a lantern in C */\ntypedef struct { int level; const char *name; } lamp_t;\n\nstatic int glow(lamp_t *l, double hours) {\n    // comment\n    if (hours > 2.5 && l->level != 0) {\n        printf(\"glowing %s at %d%%\\n\", l->name, l->level);\n    }\n    return sizeof(lamp_t) + 0x10;\n}\n" },
+            // v1.2
+            { "Main.java", "// Lantern in Java\npackage lantern;\n@FunctionalInterface\npublic class Lamp {\n    private int level = 80;\n    String glow(String colour) {\n        /* block comment */\n        return \"glowing \" + colour + 0x1F;\n    }\n}\n" },
+            { "main.go", "// lantern in Go\npackage main\nimport \"fmt\"\nfunc glow(level int) string {\n    raw := `multi\nline`\n    return fmt.Sprintf(\"%d %s\", level, raw)\n}\n" },
+            { "lib.rs", "// lantern in Rust\n#[derive(Debug)]\nstruct Lamp<'a> { name: &'a str, level: u8 }\nfn glow(l: &Lamp) -> String {\n    let c = 'x';\n    println!(\"glow {}\", l.level);\n    format!(\"{}{}\", c, l.name)\n}\n" },
+            { "index.php", "<?php\n// lantern page\n# hash comment\nfunction glow($level) {\n    $msg = \"warm $level\";\n    return strlen($msg) > 0 ? true : null;\n}\n" },
+            { "lamp.rb", "# lantern in Ruby\nclass Lamp\n  def glow(hours)\n    @level = 80\n    puts \"warm #{hours}\" unless hours.nil?\n  end\n=begin\nblock comment\n=end\nend\n" },
+            { "deploy.sh", "#!/bin/bash\n# deploy the lantern\nNAME=\"lantern $1\"\nif [ -z \"$NAME\" ]; then\n  echo \"usage: $0\" && exit 1\nfi\nfor f in $(ls *.txt); do grep -n lamp \"$f\"; done\necho $# args, status $?\n" },
+            { "Cargo.toml", "# lantern crate\n[package]\nname = \"lantern\"\nversion = 1\ndescription = \"\"\"\nA warm lamp.\n\"\"\"\nedition = true\n[dependencies]\n" },
+            { "Main.kt", "// lantern in Kotlin\n@JvmStatic\nfun glow(level: Int): String {\n    val text = \"\"\"multi\nline\"\"\"\n    return \"warm $level\" + text\n}\n" },
+            { "App.swift", "// lantern in Swift\nimport SwiftUI\n#if DEBUG\n@main struct Lamp {\n    let level: Int = 80\n    func glow() -> String { return \"warm\" }\n}\n#endif\n" },
+            { "main.dart", "// lantern in Dart\n@override\nFuture<void> glow(int level) async {\n  final s = '''multi\nline''';\n  print('warm $level $s');\n}\n" },
+            { "Dockerfile", "# lantern image\nFROM alpine:3.20 AS base\nARG LEVEL=80\nENV LANTERN_LEVEL=$LEVEL\nCOPY ./bin /app\nRUN echo \"warm\" > /app/glow.txt\nENTRYPOINT [\"/app/lantern\"]\n" },
+            { "Makefile", "# lantern build\nCC = gcc\nOUT := $(BUILD)/lantern\nifeq ($(OS),Windows_NT)\n  EXE = .exe\nendif\nall: main.o\n\t$(CC) -o $@ $^\n" },
+            { "tool.pl", "#!/usr/bin/perl\nuse strict;\nmy $level = 80;\nsub glow { my ($h) = @_; return \"warm $h\"; }\n=pod\ndocs here\n=cut\nprint glow(2), \"\\n\";\n" },
             { "notes.txt", "Plain text has no colours.\nTabs\tand spaces   are kept.\n" },
         };
     }

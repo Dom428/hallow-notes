@@ -1,6 +1,6 @@
 // Hallow Notes - compare two texts line by line: Myers' O(ND) diff in linear space (the "middle snake" split), then the two sides
 // lined up with blank filler rows so equal lines sit next to each other, and a side-by-side view of two read-only editors that
-// scroll together.
+// scroll together; v1.2: copy a change to the other side (merge) into the open documents.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -109,19 +109,64 @@ namespace HallowNotes
         }
     }
 
-    // the side-by-side view
+    // the side-by-side view; v1.2: a quiet toolbar (previous / next change, copy the change to the other side, refresh) and merging
+    // into the open documents it compares (each copy is one undo step in that document; Ctrl+Z here undoes the last copy)
     public class DiffView : Grid
     {
         public readonly EditorView L = new EditorView { ReadOnly = true }, R = new EditorView { ReadOnly = true };
-        public readonly DiffResult Result; public readonly string LeftName, RightName;
+        public DiffResult Result { get; private set; }
+        public readonly string LeftName, RightName;
+        public readonly Document LeftDoc, RightDoc;   // v1.2: the open documents compared (null = a fixed text, like the saved file on disk)
+        readonly string leftFixed, rightFixed;
+        List<string> ll, rl; int leftVer = -1, rightVer = -1;
+        readonly Stack<Document> merged = new Stack<Document>();
         readonly ScrollBar vbar = new ScrollBar { Orientation = Orientation.Vertical };
-        bool syncing;
-        public readonly TextBlock Summary = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+        bool syncing; int curRow;
+        public readonly TextBlock Summary = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(6, 0, 10, 0) };
+        public Button ToLeftBtn, ToRightBtn;
+        public event Action Changed;   // after a copy or a refresh (the window updates its status bar)
 
         public DiffView(string leftName, string leftText, string rightName, string rightText, string fontFamily, double fontSize)
+            : this(leftName, leftText, null, rightName, rightText, null, fontFamily, fontSize) { }
+        public DiffView(string leftName, string leftText, Document leftDoc, string rightName, string rightText, Document rightDoc, string fontFamily, double fontSize)
         {
-            LeftName = leftName; RightName = rightName;
-            var ll = Myers.SplitLines(leftText); var rl = Myers.SplitLines(rightText);
+            LeftName = leftName; RightName = rightName; LeftDoc = leftDoc; RightDoc = rightDoc;
+            leftFixed = leftDoc == null ? leftText : null; rightFixed = rightDoc == null ? rightText : null;
+            foreach (var v in new[] { L, R }) { v.SetFont(fontFamily, fontSize); v.HighlightLine = false; }
+            L.LineBack = i => i < Result.Rows.Count ? Back(Result.Rows[i].Kind, true) : null;
+            R.LineBack = i => i < Result.Rows.Count ? Back(Result.Rows[i].Kind, false) : null;
+            L.LineNo = i => i < Result.Rows.Count && Result.Rows[i].Left >= 0 ? (Result.Rows[i].Left + 1).ToString() : null;
+            R.LineNo = i => i < Result.Rows.Count && Result.Rows[i].Right >= 0 ? (Result.Rows[i].Right + 1).ToString() : null;
+            Build(leftText, rightText);
+
+            ColumnDefinitions.Add(new ColumnDefinition()); ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) }); ColumnDefinitions.Add(new ColumnDefinition()); ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); RowDefinitions.Add(new RowDefinition());
+            BuildBar();
+            AddHeader(leftName, 0); AddHeader(rightName, 2);
+            var line = new Border { Background = Ui.Res("Line") }; SetColumn(line, 1); SetRow(line, 1); SetRowSpan(line, 2); Children.Add(line);
+            SetRow(L, 2); SetColumn(L, 0); SetRow(R, 2); SetColumn(R, 2); Children.Add(L); Children.Add(R);
+            SetRow(vbar, 2); SetColumn(vbar, 3); Children.Add(vbar);
+            L.VBar = vbar;
+            vbar.Scroll += (s, e) => { L.ScrollToLine((int)vbar.Value, 0); };
+            L.Scrolled += () => Sync(L, R); R.Scrolled += () => Sync(R, L);
+            // the caret row is shared: clicking either side picks the change the toolbar acts on
+            L.CaretMoved += () => Follow(L, R);
+            R.CaretMoved += () => Follow(R, L);
+        }
+        void Follow(EditorView from, EditorView to)
+        {
+            if (syncing) return; syncing = true;
+            curRow = from.CaretLine;
+            int ln = Math.Min(curRow, to.Document.Text.LineCount - 1);
+            to.Sels = new List<Sel> { new Sel(to.Document.Text.LineStart(ln), to.Document.Text.LineStart(ln)) }; to.Invalidate();
+            syncing = false;
+        }
+        public int CurrentRow { get { return curRow; } }
+
+        // (re)computes the diff and the two lined-up texts
+        void Build(string leftText, string rightText)
+        {
+            ll = Myers.SplitLines(leftText); rl = Myers.SplitLines(rightText);
             Result = Myers.Lines(ll, rl, false);
             var lsb = new StringBuilder(); var rsb = new StringBuilder();
             var rows = Result.Rows;
@@ -132,24 +177,55 @@ namespace HallowNotes
                 if (rows[k].Right >= 0) rsb.Append(rl[rows[k].Right]);
             }
             L.Document = new Document(lsb.ToString()) { Eol = Eol.LF, ReadOnly = true }; R.Document = new Document(rsb.ToString()) { Eol = Eol.LF, ReadOnly = true };
-            var lang = Languages.ForFile(leftName); L.Document.Lang = lang; R.Document.Lang = Languages.ForFile(rightName);
-            foreach (var v in new[] { L, R }) { v.SetFont(fontFamily, fontSize); v.HighlightLine = false; }
-            L.LineBack = i => i < rows.Count ? Back(rows[i].Kind, true) : null;
-            R.LineBack = i => i < rows.Count ? Back(rows[i].Kind, false) : null;
-            L.LineNo = i => i < rows.Count && rows[i].Left >= 0 ? (rows[i].Left + 1).ToString() : null;
-            R.LineNo = i => i < rows.Count && rows[i].Right >= 0 ? (rows[i].Right + 1).ToString() : null;
-
-            ColumnDefinitions.Add(new ColumnDefinition()); ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) }); ColumnDefinitions.Add(new ColumnDefinition()); ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); RowDefinitions.Add(new RowDefinition());
-            AddHeader(leftName, 0); AddHeader(rightName, 2);
-            var line = new Border { Background = Ui.Res("Line") }; SetColumn(line, 1); SetRowSpan(line, 2); Children.Add(line);
-            SetRow(L, 1); SetColumn(L, 0); SetRow(R, 1); SetColumn(R, 2); Children.Add(L); Children.Add(R);
-            SetRow(vbar, 1); SetColumn(vbar, 3); Children.Add(vbar);
-            L.VBar = vbar;
-            vbar.Scroll += (s, e) => { L.ScrollToLine((int)vbar.Value, 0); };
-            L.Scrolled += () => Sync(L, R); R.Scrolled += () => Sync(R, L);
-            L.CaretMoved += () => { if (!syncing) { syncing = true; R.Sels = new List<Sel> { new Sel(R.Document.Text.LineStart(L.CaretLine), R.Document.Text.LineStart(L.CaretLine)) }; R.Invalidate(); syncing = false; } };
+            L.Document.Lang = Languages.ForFile(LeftName); R.Document.Lang = Languages.ForFile(RightName);
+            if (LeftDoc != null) leftVer = LeftDoc.Text.Version;
+            if (RightDoc != null) rightVer = RightDoc.Text.Version;
             Summary.Text = Result.Identical ? "The files are identical" : Result.Hunks + (Result.Hunks == 1 ? " difference" : " differences") + "   +" + Result.Added + "  -" + Result.Removed + "  ~" + Result.Changed;
+        }
+        public string LeftText { get { return LeftDoc != null ? LeftDoc.Text.GetText() : leftFixed; } }
+        public string RightText { get { return RightDoc != null ? RightDoc.Text.GetText() : rightFixed; } }
+        // compares again (keeping the caret row and the scroll position)
+        public void Refresh()
+        {
+            int row = curRow, top = L.TopLine;
+            Build(LeftText, RightText);
+            row = Math.Max(0, Math.Min(row, Result.Rows.Count - 1));
+            syncing = true; L.SetCaret(L.Document.Text.LineStart(row)); syncing = false; Follow(L, R);
+            L.ScrollToLine(Math.Min(top, Math.Max(0, Result.Rows.Count - 1)), 0);
+            UpdateBar();
+            var h = Changed; if (h != null) h();
+        }
+        // after the compared documents were edited somewhere else
+        public bool RefreshIfChanged()
+        {
+            if ((LeftDoc != null && LeftDoc.Text.Version != leftVer) || (RightDoc != null && RightDoc.Text.Version != rightVer)) { Refresh(); return true; }
+            return false;
+        }
+
+        void BuildBar()
+        {
+            var bar = new DockPanel { Margin = new Thickness(8, 4, 8, 4) };
+            var b = new Border { Child = bar }; b.SetResourceReference(Border.BackgroundProperty, "Chrome");
+            var right = new StackPanel { Orientation = Orientation.Horizontal };
+            var prev = Ui.Ghost("Previous", "Previous change (Shift+F8)", () => Go(false), true);
+            var next = Ui.Ghost("Next", "Next change (F8)", () => Go(true), true);
+            ToLeftBtn = Ui.Ghost("Copy to left", LeftDoc != null ? "Copy this change to the left side (Alt+Left)" : "The left side is the saved file - it can't be changed here", () => { var h = CopyRequested; if (h != null) h(false); });
+            ToRightBtn = Ui.Ghost("Copy to right", RightDoc != null ? "Copy this change to the right side (Alt+Right)" : "The right side is the saved file - it can't be changed here", () => { var h = CopyRequested; if (h != null) h(true); });
+            var refresh = Ui.Ghost("Refresh", "Compare again", Refresh, true);
+            foreach (var x in new[] { prev, next, ToLeftBtn, ToRightBtn, refresh }) { x.Margin = new Thickness(2, 0, 0, 0); right.Children.Add(x); }
+            DockPanel.SetDock(right, Dock.Right); bar.Children.Add(right);
+            Summary.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            bar.Children.Add(Summary);
+            SetColumnSpan(b, 4); Children.Add(b);
+            UpdateBar();
+        }
+        public event Action<bool> CopyRequested;   // the window checks the target tab is still open, then calls CopyChange
+        void UpdateBar()
+        {
+            if (ToLeftBtn == null) return;
+            bool any = !Result.Identical;
+            ToLeftBtn.IsEnabled = any && LeftDoc != null && !LeftDoc.ReadOnly; ToRightBtn.IsEnabled = any && RightDoc != null && !RightDoc.ReadOnly;
+            ToolTipService.SetShowOnDisabled(ToLeftBtn, true); ToolTipService.SetShowOnDisabled(ToRightBtn, true);
         }
         void AddHeader(string name, int col)
         {
@@ -157,7 +233,7 @@ namespace HallowNotes
             b.SetResourceReference(Border.BackgroundProperty, "Chrome");
             var t = new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis }; t.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             b.Child = t;
-            SetColumn(b, col); if (col == 2) SetColumnSpan(b, 2); Children.Add(b);
+            SetRow(b, 1); SetColumn(b, col); if (col == 2) SetColumnSpan(b, 2); Children.Add(b);
         }
         static Brush Back(DiffKind k, bool left)
         {
@@ -178,10 +254,65 @@ namespace HallowNotes
         // jumps to the next / previous hunk
         public void Go(bool next)
         {
-            var rows = Result.Rows; int cur = L.CaretLine;
+            var rows = Result.Rows; int cur = curRow;
             if (next) { int k = cur; while (k < rows.Count && rows[k].Kind != DiffKind.Same) k++; while (k < rows.Count && rows[k].Kind == DiffKind.Same) k++; if (k < rows.Count) Jump(k); }
             else { int k = cur - 1; while (k >= 0 && rows[k].Kind != DiffKind.Same) k--; while (k >= 0 && rows[k].Kind == DiffKind.Same) k--; while (k > 0 && rows[k - 1].Kind != DiffKind.Same) k--; if (k >= 0) Jump(k); }
         }
-        void Jump(int row) { var p = L.Document.Text.LineStart(row); L.SetCaret(p); L.ScrollToLine(Math.Max(0, row - 5), 0); }
+        public void Jump(int row) { var p = L.Document.Text.LineStart(row); L.SetCaret(p); L.ScrollToLine(Math.Max(0, row - 5), 0); }
+
+        // ---- v1.2: merge - copy the change under the caret to the other side
+        // returns null when done, else why not
+        public string CopyChange(bool toRight)
+        {
+            var target = toRight ? RightDoc : LeftDoc;
+            if (target == null) return "The " + (toRight ? "right" : "left") + " side is the saved file - it can't be changed here.";
+            if (target.ReadOnly) return target.Name + " is read-only.";
+            RefreshIfChanged();
+            var rows = Result.Rows;
+            int cur = Math.Min(curRow, rows.Count - 1);
+            if (cur < 0 || rows[cur].Kind == DiffKind.Same) return "Put the caret on a change first (F8 jumps to the next one).";
+            int a = cur; while (a > 0 && rows[a - 1].Kind != DiffKind.Same) a--;
+            int b = cur; while (b + 1 < rows.Count && rows[b + 1].Kind != DiffKind.Same) b++;
+            var src = new List<string>(); int tStart = -1, tCount = 0;
+            for (int k = a; k <= b; k++)
+            {
+                int si = toRight ? rows[k].Left : rows[k].Right, ti = toRight ? rows[k].Right : rows[k].Left;
+                if (si >= 0) src.Add((toRight ? ll : rl)[si]);
+                if (ti >= 0) { if (tStart < 0) tStart = ti; tCount++; }
+            }
+            if (tStart < 0)
+            {
+                // nothing on the target side: insert after the target line of the row above the change
+                int prev = -1;
+                for (int k = a - 1; k >= 0 && prev < 0; k--) prev = toRight ? rows[k].Right : rows[k].Left;
+                tStart = prev + 1;
+            }
+            ReplaceLines(target, tStart, tCount, src);
+            merged.Push(target);
+            curRow = a;
+            Refresh();
+            return null;
+        }
+        public int MergeCount { get { return merged.Count; } }
+        // Ctrl+Z in the compare tab: undoes the last copy in the document it went to
+        public string UndoMerge()
+        {
+            if (merged.Count == 0) return "Nothing to undo here.";
+            var d = merged.Pop(); d.Undo(); Refresh();
+            return null;
+        }
+        // replaces count lines from line start of d with lines (one undo step); lines past the end are appended
+        public static void ReplaceLines(Document d, int start, int count, IList<string> lines)
+        {
+            var t = d.Text; string eol = d.EolText; int lc = t.LineCount;
+            start = Math.Max(0, Math.Min(start, lc));
+            count = Math.Max(0, Math.Min(count, lc - start));
+            int pos, end; string ins;
+            if (start + count < lc) { pos = t.LineStart(start); end = t.LineStart(start + count); ins = string.Concat(lines.Select(x => x + eol)); }
+            else if (lines.Count == 0) { pos = start == 0 ? 0 : t.LineEnd(start - 1); end = t.Length; ins = ""; }
+            else if (start < lc) { pos = t.LineStart(start); end = t.Length; ins = string.Join(eol, lines); }
+            else { pos = t.Length; end = t.Length; ins = eol + string.Join(eol, lines); }
+            d.Replace(pos, end - pos, ins);
+        }
     }
 }

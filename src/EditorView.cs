@@ -50,7 +50,7 @@ namespace HallowNotes
     // the colours (dark / light, from the accent)
     public static class EdColors
     {
-        public static Brush Bg, Text, Gutter, GutterText, GutterCur, CurLine, Sel, SelBlur, Caret, Ws, Bracket, Find, FindCur, Added, Removed, Changed, Filler, Ruler;
+        public static Brush Bg, Text, Gutter, GutterText, GutterCur, CurLine, Sel, SelBlur, Caret, Ws, Bracket, Find, FindCur, Added, Removed, Changed, Filler, Ruler, Bookmark;
         public static Brush[] Tok = new Brush[32];
         static Brush F(string hex) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); b.Freeze(); return b; }
         static Brush F(byte a, Color c) { var b = new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B)); b.Freeze(); return b; }
@@ -62,7 +62,7 @@ namespace HallowNotes
             Gutter = F(l ? "#FFFFFF" : "#16121C"); GutterText = F(l ? "#8F88A0" : "#5E5770"); GutterCur = F(l ? "#1E1A26" : "#CFC8DC");
             CurLine = F(l ? (byte)0x0C : (byte)0x10, l ? Colors.Black : Colors.White);
             Sel = F(l ? (byte)0x45 : (byte)0x55, acc); SelBlur = F(l ? (byte)0x22 : (byte)0x2E, acc);
-            Caret = F(Accent.TextHex); Ws = F(l ? "#C6BFD3" : "#4A4258"); Ruler = F(l ? "#ECE8F3" : "#221C2B");
+            Caret = F(Accent.TextHex); Bookmark = F(Accent.TextHex); Ws = F(l ? "#C6BFD3" : "#4A4258"); Ruler = F(l ? "#ECE8F3" : "#221C2B");
             Bracket = F(l ? (byte)0x30 : (byte)0x40, l ? Colors.Black : Colors.White);
             Find = F(l ? "#55F2C14E" : "#55F2C14E"); FindCur = F(l ? "#AAF2C14E" : "#99F2C14E");
             Added = F(l ? "#2E1E8E4F" : "#336ED28C"); Removed = F(l ? "#2EC2333F" : "#33E05A64"); Changed = F(l ? "#2E7A5CC0" : "#33A98BE0"); Filler = F(l ? "#F1EEF6" : "#1D1825");
@@ -77,6 +77,7 @@ namespace HallowNotes
     {
         public static IClip Board = new RealClip();   // the clipboard (a fake one in tests and snapshots)
         public static Action<MacroStep> Recorder;   // set while a macro records
+        public static bool CtrlDNext;                // v1.2: Ctrl+D = next occurrence, Ctrl+Shift+D = duplicate (setting; off = Notepad++'s keys)
         static List<string> lastCopyParts; static string lastCopyJoined;
 
         Document doc;
@@ -487,6 +488,11 @@ namespace HallowNotes
                         double x = gw - cellW * (num.Length + 1);
                         DrawPlain(dc, num, x, r * lineH + baseline, row.Line == caretLine && LineNo == null ? EdColors.GutterCur : EdColors.GutterText, ppd);
                     }
+                // v1.2: bookmarks - a small accent pill at the gutter's left edge
+                if (doc.Bookmarks.Count > 0 && LineNo == null)
+                    for (int r = 0; r < rows.Count; r++)
+                        if (rows[r].Sub == 0 && doc.HasBookmark(rows[r].Line))
+                            dc.DrawRoundedRectangle(EdColors.Bookmark, null, new Rect(2, r * lineH + 2, 4, Math.Max(4, lineH - 4)), 2, 2);
             }
             RenderCarets();
             UpdateBars();
@@ -1250,7 +1256,8 @@ namespace HallowNotes
                             case Key.V: if (ReadOnly) return false; Paste(); break;
                             case Key.Z: if (shift) Redo(); else Undo(); break;
                             case Key.Y: Redo(); break;
-                            case Key.D: if (shift) AddNextOccurrence(); else DuplicateLines(); break;
+                            // v1.2: with "Ctrl+D selects the next match" on, Ctrl+D and Ctrl+Shift+D swap (VS Code style)
+                            case Key.D: if (shift != CtrlDNext) AddNextOccurrence(); else DuplicateLines(); break;
                             case Key.L: if (ReadOnly) return false; if (shift || true) DeleteLines(); break;
                             case Key.J: JoinLines(); break;
                             case Key.U: TransformSelections(s => shift ? s.ToUpperInvariant() : s.ToLowerInvariant()); break;

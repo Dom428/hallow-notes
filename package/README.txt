@@ -1,16 +1,28 @@
-Hallow Notes 1.1 - a fast text and code editor for Windows 11 (part of the Hallow family)
+Hallow Notes 1.2 - a fast text and code editor for Windows 11 (part of the Hallow family)
 
 INSTALL: double-click INSTALL.bat. It copies Hallow Notes to %LOCALAPPDATA%\Programs\Hallow Notes (no admin), adds Start menu and
 Desktop shortcuts and a Windows Settings > Apps entry. Nothing else on your PC is changed.
+
+NEW IN 1.2:
+- Compare and merge: Copy to left / Copy to right (Alt+Left / Alt+Right) copies the change under the caret into the other tab
+  (Ctrl+Z in the compare tab undoes it). Comparing with the saved file can revert one change; the file itself is never written.
+- 27 languages (new: Java, Go, Rust, PHP, Ruby, Bash, TOML, Kotlin, Swift, Dart, Dockerfile, Makefile, Perl) and your own
+  languages from a small text file (Language > User-defined languages > New language file).
+- Saved macros: Macro > Save the current macro; play once, N times or to the end of the file; Settings > Macros.
+- Bookmarks: Ctrl+F2 toggle, F2 / Shift+F2 jump, Ctrl+Shift+F2 clear, Search > Bookmarks lists them.
+- HTML encode / decode, SHA-1 / SHA-512; optional VS Code-style Ctrl+D (Settings > Editor > Keys).
+- Tabs come back with their bookmarks and horizontal scroll too.
 
 NEW IN 1.1: a cleaner, calmer look matching Hallow Hub - text tabs with the accent underline, a quiet find panel, find /
 more / settings on the right (menus that don't fit a narrow window fold into More), slim scroll bars, light and dark.
 
 WHAT IT DOES
 - Tabs that come back next time, unsaved ones included (backed up every few seconds to %LOCALAPPDATA%\HallowNotes\backup).
-- Highlighting for C#, JavaScript / TypeScript, JSON, XML / HTML, CSS, Python, PowerShell, Batch, SQL, Markdown, INI, YAML, Lua, C / C++.
+- Highlighting for 27 languages: C#, C / C++, Java, JavaScript / TypeScript, Python, PowerShell, Bash, Batch, Go, Rust, PHP, Ruby,
+  SQL, XML / HTML, CSS, JSON, YAML, TOML, INI, Markdown, Lua, Kotlin, Swift, Dart, Dockerfile, Makefile, Perl - plus your own.
 - Several carets (Ctrl+click), column selection (Alt+drag), find / replace with regular expressions, find in files (uses Hallow
-  Find's index when it covers the folder), compare two files side by side, JSON / XML format, sort lines, Base64, hashes, macros.
+  Find's index when it covers the folder), compare and merge two files side by side, bookmarks, JSON / XML format, sort lines,
+  Base64 / URL / HTML, hashes, saved macros.
 - Opens a 200 MB log in about a second. Encodings: UTF-8 (with / without BOM), UTF-16 LE / BE, Windows-1252, detected on open.
 
 OPEN TEXT FILES WITH IT (optional, your choice): right-click a .txt file > Open with > Choose another app > Hallow Notes >

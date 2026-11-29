@@ -196,10 +196,12 @@ namespace HallowNotes
         public void Start(List<string> files)
         {
             Family.Serve("Notes", Command);
+            Languages.LoadUser(Languages.UserDir);   // v1.2: before the session, so tabs keep a user language
             RestoreWindow();
             if (S.RestoreSession) RestoreSession();
             foreach (var f in files) OpenArg(f);
             if (Tabs.Count == 0) NewTab();
+            if (Languages.UserErrors.Count > 0) ShowInfo("triangle-exclamation", "A user language file couldn't be read: " + Crash.NoPaths(Languages.UserErrors[0]), null);
             Show();
             backupTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(S.BackupSeconds) }; backupTimer.Tick += (o, e) => BackupNow(false); backupTimer.Start();
             watchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) }; watchTimer.Tick += (o, e) => { if (IsActive) CheckDisk(); }; watchTimer.Start();
@@ -310,6 +312,7 @@ namespace HallowNotes
             UpdateHeader(t);
             if (t.Diff != null)
             {
+                t.Diff.RefreshIfChanged();   // v1.2: the compared tabs may have been edited meanwhile
                 diffHost.Content = t.Diff; diffHost.Visibility = Visibility.Visible; Ed1.Visibility = Visibility.Collapsed; Ed2.Visibility = Visibility.Collapsed;
             }
             else
@@ -413,7 +416,7 @@ namespace HallowNotes
         public void OpenDialog()
         {
             if (SnapMode) return;
-            var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = "Open", Filter = "All files (*.*)|*.*|Text (*.txt;*.log;*.md)|*.txt;*.log;*.md|Code|*.cs;*.js;*.ts;*.json;*.xml;*.html;*.css;*.py;*.ps1;*.bat;*.cmd;*.sql;*.lua;*.c;*.cpp;*.h;*.yml;*.yaml;*.ini" };
+            var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = "Open", Filter = "All files (*.*)|*.*|Text (*.txt;*.log;*.md)|*.txt;*.log;*.md|Code|*.cs;*.js;*.ts;*.json;*.xml;*.html;*.css;*.py;*.ps1;*.bat;*.cmd;*.sql;*.lua;*.c;*.cpp;*.h;*.yml;*.yaml;*.ini;*.java;*.go;*.rs;*.php;*.rb;*.sh;*.toml;*.kt;*.swift;*.dart;*.pl;*.lang" };
             if (Active != null && Active.Doc != null && Active.Doc.FilePath != null) try { dlg.InitialDirectory = Path.GetDirectoryName(Active.Doc.FilePath); } catch { }
             if (dlg.ShowDialog(this) == true) foreach (var f in dlg.FileNames) OpenFile(f, 0, 0, 0);
         }
@@ -443,6 +446,9 @@ namespace HallowNotes
             DropBackup(d); t.AskedAboutDisk = false;
             UpdateHeader(t); UpdateTitle(); UpdateStatus(); S.AddRecent(d.FilePath); SaveSettingsSoon(); SaveSessionSoon();
             Msg("Saved " + d.Name);
+            // v1.2: a language file saved in the languages folder is used right away
+            if (d.FilePath.EndsWith(".lang", StringComparison.OrdinalIgnoreCase) && string.Equals(Path.GetDirectoryName(d.FilePath).TrimEnd('\\'), Path.GetFullPath(Languages.UserDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                ReloadUserLanguages();
             return true;
         }
         public void SaveAll() { foreach (var t in Tabs.ToList()) if (t.Diff == null && t.Doc.IsDirty) { Activate(t); if (!Save(t, false)) break; } }
@@ -534,6 +540,7 @@ namespace HallowNotes
         // ================================================================ settings, look, zoom
         public void ApplySettings()
         {
+            EditorView.CtrlDNext = S.CtrlDNext;
             foreach (var h in new[] { Ed1, Ed2 }) { ApplyView(h.View); }
             UpdateStatus();
         }
@@ -634,7 +641,8 @@ namespace HallowNotes
                 var st = t.S1;
                 var ts = new TabSession { Path = d.FilePath, Untitled = d.Untitled, Encoding = d.Encoding.ToString(), Eol = Encodings.EolName(d.Eol), Lang = d.Lang != null ? d.Lang.Name : null,
                     TabSize = d.TabSize, InsertSpaces = d.InsertSpaces, Dirty = d.IsDirty, Backup = d.IsDirty ? d.BackupName : null, DiskTicks = d.DiskTime.Ticks, DiskSize = d.DiskSize };
-                if (st != null && st.Sels.Count > 0) { ts.Caret = st.Sels[st.Sels.Count - 1].Caret; ts.Anchor = st.Sels[st.Sels.Count - 1].Anchor; ts.Top = st.Top; }
+                if (st != null && st.Sels.Count > 0) { ts.Caret = st.Sels[st.Sels.Count - 1].Caret; ts.Anchor = st.Sels[st.Sels.Count - 1].Anchor; ts.Top = st.Top; ts.ScrollX = st.H; }
+                if (d.Bookmarks.Count > 0) ts.Bookmarks = new List<int>(d.Bookmarks);
                 if (t == Active) sd.Active = sd.Tabs.Count;
                 sd.Tabs.Add(ts);
             }
@@ -681,7 +689,8 @@ namespace HallowNotes
                     d.TabSize = ts.TabSize > 0 ? ts.TabSize : S.TabSize; d.InsertSpaces = ts.TabSize > 0 ? ts.InsertSpaces : S.InsertSpaces;
                     var t = AddTab(d, false);
                     int c = Math.Min(ts.Caret, d.Text.Length), a = Math.Min(ts.Anchor, d.Text.Length);
-                    t.S1 = new ViewState { Sels = new List<Sel> { new Sel(a, c) }, Top = Math.Min(ts.Top, d.Text.LineCount - 1) };
+                    t.S1 = new ViewState { Sels = new List<Sel> { new Sel(a, c) }, Top = Math.Min(ts.Top, d.Text.LineCount - 1), H = Math.Max(0, ts.ScrollX) };
+                    if (ts.Bookmarks != null) d.SetBookmarks(ts.Bookmarks);
                     if (i == sd.Active) activeTab = t;
                 }
                 if (sd.Split) SetSplit(true);

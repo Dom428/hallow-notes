@@ -45,7 +45,9 @@ namespace HallowNotes.Tests
                 Kv("safety", Safety), Kv("piece", PieceTableTests), Kv("undo", UndoTests), Kv("editing", EditingTests), Kv("carets", MultiCaretTests),
                 Kv("lexers", LexerTests), Kv("relex", IncrementalLex), Kv("find", FindTests), Kv("encodings", EncodingTests), Kv("eol", EolTests),
                 Kv("diff", DiffTests), Kv("pretty", PrettyTests), Kv("tools", ToolTests), Kv("macro", MacroTests), Kv("session", SessionTests),
-                Kv("args", ArgTests), Kv("fif", FindInFilesTests), Kv("view", ViewTests), Kv("pipe", PipeAndStatus), Kv("typing", TypingLatency), Kv("big", BigFile) };
+                Kv("args", ArgTests), Kv("fif", FindInFilesTests), Kv("view", ViewTests), Kv("pipe", PipeAndStatus),
+                Kv("languages12", Languages12), Kv("udl", UserLanguageTests), Kv("bookmarks", BookmarkTests), Kv("merge", MergeTests), Kv("macros12", SavedMacroTests), Kv("tools12", Tools12), Kv("session12", Session12),
+                Kv("typing", TypingLatency), Kv("big", BigFile) };
             foreach (var s in sections)
             {
                 if (only != null && only.Substring(7) != s.Key) continue;

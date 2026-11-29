@@ -1,5 +1,6 @@
 // Hallow Notes - text tools: JSON / XML pretty print and minify, sort lines, remove duplicate lines, trim trailing spaces,
-// Base64 / URL encode and decode, SHA-256 / MD5 of the selection; and keystroke macros (record, play).
+// Base64 / URL / HTML encode and decode, SHA-256 / SHA-1 / SHA-512 / MD5 of the selection; and keystroke macros (record, play;
+// v1.2: saved by name in settings.json).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -136,9 +137,13 @@ namespace HallowNotes
         }
         public static string UrlEncode(string s) { return Uri.EscapeDataString(s); }
         public static string UrlDecode(string s) { return Uri.UnescapeDataString(s.Replace('+', ' ')); }
+        // v1.2: HTML entities (&lt; &amp; &quot; &#39; ... decode also knows the named ones like &eacute; and &#x1F600;)
+        public static string HtmlEncode(string s) { return System.Net.WebUtility.HtmlEncode(s); }
+        public static string HtmlDecode(string s) { return System.Net.WebUtility.HtmlDecode(s); }
+        public static readonly string[] HashNames = { "SHA-256", "SHA-1", "SHA-512", "MD5" };
         public static string Hash(string s, string algo)
         {
-            using (HashAlgorithm h = algo == "MD5" ? (HashAlgorithm)MD5.Create() : SHA256.Create())
+            using (HashAlgorithm h = algo == "MD5" ? (HashAlgorithm)MD5.Create() : algo == "SHA-1" ? SHA1.Create() : algo == "SHA-512" ? SHA512.Create() : (HashAlgorithm)SHA256.Create())
                 return BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(s))).Replace("-", "").ToLowerInvariant();
         }
     }
@@ -156,6 +161,26 @@ namespace HallowNotes
             Steps.Add(new MacroStep { Text = s.Text, Key = s.Key, Mods = s.Mods });
         }
         public void Stop() { Recording = false; EditorView.Recorder = null; }
+        // v1.2: saved by name (settings.json) and loaded back
+        public SavedMacro ToSaved(string name)
+        {
+            return new SavedMacro { Name = name, Saved = DateTime.Now.ToString("s"), Steps = Steps.Select(s => new SavedStep { Text = s.Text, Key = (int)s.Key, Mods = (int)s.Mods }).ToList() };
+        }
+        public static Macro From(SavedMacro m)
+        {
+            var r = new Macro();
+            if (m != null && m.Steps != null) foreach (var s in m.Steps) r.Steps.Add(new MacroStep { Text = s.Text, Key = (Key)s.Key, Mods = (ModifierKeys)s.Mods });
+            return r;
+        }
+        public void LoadFrom(SavedMacro m) { if (Recording) return; Steps.Clear(); Steps.AddRange(From(m).Steps); }
+        // a short description of a macro, for lists ("type "- ", End, type ";", Down, Home")
+        public static string Describe(SavedMacro m, int max)
+        {
+            if (m == null || m.Steps == null || m.Steps.Count == 0) return "(empty)";
+            var parts = m.Steps.Select(s => s.Text != null ? "type \"" + (s.Text.Length > 16 ? s.Text.Substring(0, 16) + "..." : s.Text).Replace("\n", "\\n").Replace("\t", "\\t") + "\"" : ((ModifierKeys)s.Mods == ModifierKeys.None ? "" : ((ModifierKeys)s.Mods).ToString().Replace(", ", "+") + "+") + (Key)s.Key);
+            var res = string.Join(", ", parts.Take(max));
+            return m.Steps.Count > max ? res + ", ..." : res;
+        }
         public void Play(EditorView v, int times)
         {
             if (Recording || Steps.Count == 0) return;

@@ -46,6 +46,9 @@ namespace HallowNotes
     {
         public HashSet<string> Keywords = new HashSet<string>(), Types = new HashSet<string>(), Constants = new HashSet<string>();
         public bool CaseInsensitive, HashPreproc, DollarVars, AtDecorators, JsonKeys, DashIdents, DashParams, Funcs = true;
+        // v1.2: ShortChars = a ' that doesn't close within a char literal is not a string (Rust lifetimes 'a); MacroBang = name!( is a
+        // macro call (Rust); ShellVars = $1 $# $? $@ $$ and $(...) are variables (shell, make)
+        public bool ShortChars, MacroBang, ShellVars;
         public string[] LineComments = new string[0];
         public string[][] Blocks = new string[0][];
         public List<MultiLine> Multi = new List<MultiLine>();
@@ -111,6 +114,18 @@ namespace HallowNotes
                     Add(t, i, e, ml.Kind); i = e; done = true;
                 }
                 if (done) continue;
+                if (ShortChars && c == '\'')
+                {
+                    // 'a' '\n' '\u{1F600}' are chars; 'a in &'a str is a lifetime (shown as an attribute)
+                    int e = QuotedEnd(s, i, c, Escape);
+                    bool closed = e <= n && e - 1 > i && s[e - 1] == '\'';
+                    if (!closed || (e - i > 4 && !(i + 1 < n && s[i + 1] == '\\' && e - i <= 12)))
+                    {
+                        int k = i + 1; while (k < n && IsId(s[k])) k++;
+                        Add(t, i, k, TK.Attr); i = Math.Max(k, i + 1); continue;
+                    }
+                    Add(t, i, e, TK.String); i = e; continue;
+                }
                 if (Quotes.IndexOf(c) >= 0)
                 {
                     int e = QuotedEnd(s, i, c, Escape);
@@ -121,6 +136,12 @@ namespace HallowNotes
                 if (char.IsDigit(c) || (c == '.' && i + 1 < n && char.IsDigit(s[i + 1]) && (i == 0 || !IsId(s[i - 1]))))
                 {
                     int e = Number(s, i); Add(t, i, e, TK.Number); i = e; continue;
+                }
+                if (ShellVars && c == '$' && i + 1 < n && ("#?@*$!-0123456789(<^".IndexOf(s[i + 1]) >= 0))
+                {
+                    int e = i + 2;
+                    if (s[i + 1] == '(') { int depth = 1; while (e < n && depth > 0) { if (s[e] == '(') depth++; else if (s[e] == ')') depth--; e++; } }
+                    Add(t, i, e, TK.Variable); i = e; continue;
                 }
                 if (DollarVars && c == '$' && i + 1 < n && (IsIdStart(s[i + 1]) || s[i + 1] == '{' || s[i + 1] == '_'))
                 {
@@ -150,6 +171,7 @@ namespace HallowNotes
                     else if (Types.Contains(key)) k = TK.Type;
                     else if (Constants.Contains(key)) k = TK.Number;
                     else if (DashIdents && w.IndexOf('-') > 0) k = TK.Function;
+                    else if (MacroBang && e < n && s[e] == '!' && (e + 1 >= n || s[e + 1] != '=')) { Add(t, i, e + 1, TK.Preproc); i = e + 1; continue; }
                     else if (Funcs) { int a = SkipWs(s, e); if (a < n && s[a] == '(') k = TK.Function; }
                     Add(t, i, e, k); i = e; continue;
                 }
@@ -309,14 +331,35 @@ namespace HallowNotes
         }
     }
 
-    // ---- INI / .cfg / .toml / .reg (stateless)
+    // ---- INI / .cfg / .reg (stateless); v1.2: TOML too (only # comments, """ / ''' strings over lines: state 1 / 2)
     public class IniLexer : Lexer
     {
+        public bool Toml;
         public override int Lex(string s, int state, List<Tok> t)
         {
             int n = s.Length, f = SkipWs(s, 0);
+            if (Toml && (state == 1 || state == 2))
+            {
+                int e = s.IndexOf(state == 1 ? "\"\"\"" : "'''", StringComparison.Ordinal);
+                if (e < 0) { Add(t, 0, n, TK.String); return state; }
+                Add(t, 0, e + 3, TK.String); return 0;
+            }
             if (f >= n) return 0;
-            if (s[f] == ';' || s[f] == '#') { Add(t, f, n, TK.Comment); return 0; }
+            if (s[f] == '#' || (!Toml && s[f] == ';')) { Add(t, f, n, TK.Comment); return 0; }
+            if (Toml)
+            {
+                int eqT = s.IndexOf('=', f);
+                if (eqT > f && s[f] != '[')
+                {
+                    int v = SkipWs(s, eqT + 1);
+                    foreach (var q in new[] { "\"\"\"", "'''" })
+                        if (At(s, v, q) && s.IndexOf(q, v + 3, StringComparison.Ordinal) < 0)
+                        {
+                            Add(t, f, eqT, TK.Key); Add(t, eqT, eqT + 1, TK.Operator); Add(t, v, n, TK.String);
+                            return q[0] == '"' ? 1 : 2;
+                        }
+                }
+            }
             if (s[f] == '[') { int e = s.IndexOf(']', f); Add(t, f, e < 0 ? n : e + 1, TK.Section); return 0; }
             int eq = s.IndexOfAny(new[] { '=', ':' }, f);
             if (eq > f)
@@ -326,7 +369,7 @@ namespace HallowNotes
                 if (v < n && (s[v] == '"' || s[v] == '\'')) { int e = QuotedEnd(s, v, s[v], '\\'); Add(t, v, e, TK.String); v = e; }
                 else if (v < n && (char.IsDigit(s[v]) || s[v] == '-')) { int e = v; while (e < n && (char.IsDigit(s[e]) || ".-:xabcdefABCDEF".IndexOf(s[e]) >= 0)) e++; if (e == n || s[e] == ' ') Add(t, v, e, TK.Number); }
                 else { var rest = s.Substring(v).Trim().ToLowerInvariant(); if (rest == "true" || rest == "false" || rest == "yes" || rest == "no" || rest == "on" || rest == "off") Add(t, v, n, TK.Keyword); }
-                int c = s.IndexOf(" ;", v, StringComparison.Ordinal); if (c < 0) c = s.IndexOf(" #", v, StringComparison.Ordinal);
+                int c = Toml ? -1 : s.IndexOf(" ;", v, StringComparison.Ordinal); if (c < 0) c = s.IndexOf(" #", v, StringComparison.Ordinal);
                 if (c > 0) Add(t, c + 1, n, TK.Comment);
             }
             return 0;
