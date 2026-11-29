@@ -20,14 +20,14 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Hallow Notes")]
 [assembly: AssemblyCompany("Hallow")]
 [assembly: AssemblyDescription("A fast text and code editor: tabs, highlighting, multiple carets, find in files, compare")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 namespace HallowNotes
 {
     public static class Program
     {
-        public const string Version = "1.2";
+        public const string Version = "1.2.1";
         [STAThread]
         public static int Main(string[] args)
         {

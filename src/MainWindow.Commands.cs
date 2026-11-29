@@ -955,7 +955,7 @@ namespace HallowNotes
                     S.LastUpdateCheck = DateTime.Now.ToString("s"); S.Save();
                     if (r == null) { if (manual) UpdateText = "Couldn't reach GitHub - try again later."; }
                     else if (!Updater.IsNewer(r)) { if (manual) UpdateText = "You have the newest version (v" + Program.Version + ")."; }
-                    else { pending = r; UpdateText = "Hallow Notes v" + r.Version.ToString(2) + " is available."; if (!manual) Msg(UpdateText + " Settings > About installs it."); }
+                    else { pending = r; UpdateText = "Hallow Notes v" + Updater.Ver(r.Version) + " is available."; if (!manual) Msg(UpdateText + " Settings > About installs it."); }
                     if (settings != null && settings.IsLoaded) settings.Go("about");
                 }));
             }) { IsBackground = true }.Start();
@@ -964,7 +964,7 @@ namespace HallowNotes
         public void InstallUpdate()
         {
             if (pending == null) return;
-            if (MessageBox.Show(this, "Install Hallow Notes v" + pending.Version.ToString(2) + " now?\n\nIt downloads from GitHub, checks the file, and reopens by itself with your tabs (unsaved ones too).", "Update Hallow Notes", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+            if (MessageBox.Show(this, "Install Hallow Notes v" + Updater.Ver(pending.Version) + " now?\n\nIt downloads from GitHub, checks the file, and reopens by itself with your tabs (unsaved ones too).", "Update Hallow Notes", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
             BackupNow(true);
             var r = pending; UpdateText = "Updating...";
             new Thread(() => { var err = Updater.Install(r); ui.BeginInvoke(new Action(() => { UpdateText = err ?? "Installing - Hallow Notes reopens by itself."; if (settings != null && settings.IsLoaded) settings.Go("about"); })); }) { IsBackground = true }.Start();

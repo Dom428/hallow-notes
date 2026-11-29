@@ -10,6 +10,8 @@ third-party libraries; built with the C# compiler that ships with Windows. Part 
 It's a normal windowed app with no tray icon. The first `HallowNotes.exe` owns the window and answers the family pipe; starting
 it again (`HallowNotes.exe file.txt:120`, "Open with", drag and drop) hands the file to that window as a new tab.
 
+**New in 1.2.1:** Update prompts show the full version number (e.g. v1.4.1).
+
 **New in 1.2:**
 - **Compare and merge**: the compare tab has a quiet toolbar - previous / next change, **Copy to left / Copy to right** (Alt+Left /
   Alt+Right) that copy the change under the caret into the other open tab (one undo step there; Ctrl+Z in the compare tab undoes
