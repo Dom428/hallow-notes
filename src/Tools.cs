@@ -185,12 +185,13 @@ namespace HallowNotes
         {
             if (Recording || Steps.Count == 0) return;
             var keep = EditorView.Recorder; EditorView.Recorder = null;
+            bool wasPlaying = EditorView.Playing; EditorView.Playing = true; v.CloseSuggestions();   // v1.3: no word list while a macro plays
             try
             {
                 for (int t = 0; t < times; t++)
                     foreach (var s in Steps) { if (s.Text != null) v.TypeText(s.Text); else v.HandleKey(s.Key, s.Mods); }
             }
-            finally { EditorView.Recorder = keep; }
+            finally { EditorView.Recorder = keep; EditorView.Playing = wasPlaying; }
         }
         // play until the caret reaches the end of the file (or stops moving)
         public int PlayToEnd(EditorView v, int max)

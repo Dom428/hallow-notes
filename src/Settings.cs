@@ -109,7 +109,8 @@ namespace HallowNotes
         [DataMember] public double Zoom = 1.0;
         [DataMember] public List<SavedMacro> Macros = new List<SavedMacro>();   // v1.2: named macros
         [DataMember] public bool CtrlDNext;                                     // v1.2: Ctrl+D selects the next match (VS Code) instead of duplicating
-        [OnDeserializing] void D(StreamingContext c) { Look = "follow"; UseHallowAccent = true; FontFamily = ""; FontSize = 13; TabSize = 4; InsertSpaces = true; DetectIndent = true; LineNumbers = true; HighlightLine = true; RestoreSession = true; BackupSeconds = 7; CheckUpdates = true; NewEol = "CRLF"; NewEncoding = "UTF-8"; Recent = new List<string>(); LastFindMask = "*.*"; Zoom = 1.0; Macros = new List<SavedMacro>(); }
+        [DataMember] public bool SuggestWords = true;                           // v1.3: the word list pops up after 3 letters (Ctrl+Space either way)
+        [OnDeserializing] void D(StreamingContext c) { SuggestWords = true;Look = "follow"; UseHallowAccent = true; FontFamily = ""; FontSize = 13; TabSize = 4; InsertSpaces = true; DetectIndent = true; LineNumbers = true; HighlightLine = true; RestoreSession = true; BackupSeconds = 7; CheckUpdates = true; NewEol = "CRLF"; NewEncoding = "UTF-8"; Recent = new List<string>(); LastFindMask = "*.*"; Zoom = 1.0; Macros = new List<SavedMacro>(); }
 
         public static string FilePath { get { return Path.Combine(Paths.Dir, "settings.json"); } }
         public static NotesSettings Load() { var s = Json.Load<NotesSettings>(FilePath) ?? new NotesSettings(); s.Fix(); return s; }

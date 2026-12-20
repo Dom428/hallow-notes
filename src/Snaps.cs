@@ -1,7 +1,7 @@
 // Hallow Notes - "--snap <folder>": the main views drawn to PNGs in dark and light from made-up text only (nothing is read from or
 // written to disk except the PNGs, no pipe, no settings, a fake clipboard): code with highlighting and dirty tabs, find / replace,
 // find in files results, compare, split view, settings, and one picture per language (dark); v1.2: merge, bookmarks, saving a macro,
-// the macros page and a user-defined language.
+// the macros page and a user-defined language; v1.3: the word completion list.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -93,6 +93,15 @@ namespace HallowNotes
                 mw.Macro.Steps.Add(new MacroStep { Text = "- " });
                 mw.AskText("Save the macro as", "Bullet list", null);
                 Save(mw, Path.Combine(dir, "macro-save-" + look + "-560.png"), 560, 520);
+                // v1.3: word completion - "glo" typed on a new line: this file's words first, then the other tabs'
+                foreach (var wide in new[] { 900, 560 })
+                {
+                    var cw = Seeded(false); var cv = cw.ActiveView; var cd = cv.Document;
+                    cv.SetCaret(cd.Text.LineEnd(24)); cv.NewLine();
+                    foreach (var ch in "glo") cv.TypeText(ch.ToString());
+                    cv.SuggestMove(1);
+                    Save(cw, Path.Combine(dir, "complete-" + look + "-" + wide + ".png"), wide, wide == 900 ? 620 : 520);
+                }
             }
             // one per language (dark)
             Look.IsLight = false; Program.LoadTheme(app);

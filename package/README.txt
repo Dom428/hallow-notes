@@ -1,7 +1,12 @@
-Hallow Notes 1.2.1 - a fast text and code editor for Windows 11 (part of the Hallow family)
+Hallow Notes 1.3 - a fast text and code editor for Windows 11 (part of the Hallow family)
 
 INSTALL: double-click INSTALL.bat. It copies Hallow Notes to %LOCALAPPDATA%\Programs\Hallow Notes (no admin), adds Start menu and
 Desktop shortcuts and a Windows Settings > Apps entry. Nothing else on your PC is changed.
+
+NEW IN 1.3
+- Word completion: after 3 letters, a small list of words already in your open tabs (this one first, the most used first).
+  Up / Down to pick, Tab or Enter to use it (Ctrl+Z gives back what you typed), Esc to close. Ctrl+Space shows it any time.
+  Settings > Editor > "Suggest words as I type" turns the automatic list off. Nothing is sent anywhere.
 
 NEW IN 1.2.1
 - Update prompts show the full version number (e.g. v1.4.1).
@@ -25,7 +30,7 @@ WHAT IT DOES
   SQL, XML / HTML, CSS, JSON, YAML, TOML, INI, Markdown, Lua, Kotlin, Swift, Dart, Dockerfile, Makefile, Perl - plus your own.
 - Several carets (Ctrl+click), column selection (Alt+drag), find / replace with regular expressions, find in files (uses Hallow
   Find's index when it covers the folder), compare and merge two files side by side, bookmarks, JSON / XML format, sort lines,
-  Base64 / URL / HTML, hashes, saved macros.
+  Base64 / URL / HTML, hashes, saved macros, word completion from your open tabs.
 - Opens a 200 MB log in about a second. Encodings: UTF-8 (with / without BOM), UTF-16 LE / BE, Windows-1252, detected on open.
 
 OPEN TEXT FILES WITH IT (optional, your choice): right-click a .txt file > Open with > Choose another app > Hallow Notes >

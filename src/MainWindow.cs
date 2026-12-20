@@ -541,12 +541,15 @@ namespace HallowNotes
         public void ApplySettings()
         {
             EditorView.CtrlDNext = S.CtrlDNext;
+            EditorView.SuggestWords = S.SuggestWords;
             foreach (var h in new[] { Ed1, Ed2 }) { ApplyView(h.View); }
             UpdateStatus();
         }
+        public List<Document> OpenDocs() { return Tabs.Where(t => t.Diff == null && t.Doc != null).Select(t => t.Doc).ToList(); }
         void ApplyView(EditorView v)
         {
             v.Zoom = S.Zoom; v.SetFont(S.FontFamily, S.FontSize);
+            v.OtherDocs = OpenDocs;   // v1.3: word completion looks in every open tab
             v.Wrap = S.WordWrap; v.ShowWs = S.ShowWhitespace; v.ShowEol = S.ShowEol; v.LineNumbers = S.LineNumbers; v.HighlightLine = S.HighlightLine;
             bool big = v.Document != null && v.Document.IsLarge;
             foreach (var h in new[] { Ed1, Ed2 }) if (h.View == v) h.MinimapOn = S.Minimap && !big;

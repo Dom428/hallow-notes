@@ -2,13 +2,21 @@
 
 A Notepad++-style text and code editor for Windows 11 - tabs that come back next time (unsaved ones included), highlighting for
 27 languages (and your own, from a small text file), several carets and column selection, find / replace with regular
-expressions, find in files, compare and merge two files, bookmarks, saved macros, JSON / XML formatting and the usual line tools - with **its own editor control**: a piece table drawn line by line with
+expressions, find in files, compare and merge two files, bookmarks, saved macros, word completion from the open tabs, JSON / XML formatting and the usual line tools - with **its own editor control**: a piece table drawn line by line with
 `GlyphRun`s, so a 200 MB log opens in about half a second and typing in a 100,000-line file stays well under a frame. No
 third-party libraries; built with the C# compiler that ships with Windows. Part of the Hallow family (the family pipe,
 `status.json`, `theme.json` light / dark + accent, crash reports on this PC, updates from GitHub that ask first, `--snap`).
 
 It's a normal windowed app with no tray icon. The first `HallowNotes.exe` owns the window and answers the family pipe; starting
 it again (`HallowNotes.exe file.txt:120`, "Open with", drag and drop) hands the file to that window as a new tab.
+
+**New in 1.3:** **Word completion** (like Notepad++'s auto-completion). After 3 letters of a word, a small list under the caret
+shows words already in your open tabs that start that way (any case; each keeps its own): this file's first, then the other
+tabs', the most used first, at most 10. Up / Down picks, Tab or Enter puts it in (one undo step gives back what you typed), Esc or
+any key that isn't part of a word closes it. **Ctrl+Space** shows it any time, even after fewer letters. Settings > Editor >
+"Suggest words as I type" turns the automatic list off (Ctrl+Space still works). No language servers - the words come from
+your tabs and nothing is sent anywhere. Each tab's words are counted once (on a background thread for big files) and then
+kept up to date edit by edit, so typing in a 5 MB file stays quick.
 
 **New in 1.2.1:** Update prompts show the full version number (e.g. v1.4.1).
 
@@ -46,6 +54,7 @@ accent button), borderless settings cards and slim scroll bars, in light and dar
 | Enter + Backspace there | 0.32 ms per key |
 | Lexing 20,000 C lines from the top / jumping to the end of 100,000 lines the first time | 17 ms / 21 ms |
 | Replace all, 50,000 matches (one undo step) | 13 ms |
+| Word completion in a 5 MB file (84,000 different words): first list / counting the file in the background / each key after | 1 ms / 34 ms / 0.4-1.5 ms |
 | Diff of two 100,000-line files with 101 differences | 32 ms |
 
 The editor numbers are the time to apply the edit and rebuild the visible lines' drawing (`RenderNow` into a `DrawingVisual`);
@@ -84,6 +93,11 @@ WPF's own composition and the GPU come on top (normally ~1 frame). A cold read o
 - **Bookmarks** (v1.2): Ctrl+F2 toggles one on the caret's line (an accent mark in the gutter), F2 / Shift+F2 jump to the next /
   previous (wrapping around), Ctrl+Shift+F2 clears them (Undo in the info bar). Search > Bookmarks lists each bookmarked line with
   its text; click one to jump there. They move with the text when lines are added or removed and are kept in the session.
+- **Word completion** (v1.3): after 3 letters (letters, digits and `_`; not after a number) a list of up to 10 words already in
+  the open tabs that start with them, ignoring case (this tab's words first, then the others', the most used first). Up / Down /
+  Page Up / Page Down pick, Tab or Enter (or a click) replaces the typed letters with the word, Esc or a non-word key closes it.
+  Ctrl+Space (Edit > Complete word) opens it any time. A word you've typed only once (the one you're typing) isn't offered. Off
+  while a macro records or plays, and with several carets. Settings > Editor > Word completion turns the automatic list off.
 - Line tools: duplicate (Ctrl+D), delete (Ctrl+L), move up / down (Ctrl+Shift+Up / Down), join (Ctrl+J), toggle comment (Ctrl+Q),
   UPPER / lower / Title case, sort (ascending, descending, ignoring case, numbers), remove duplicate / consecutive duplicate lines,
   trim trailing spaces, indent / outdent (Tab / Shift+Tab).
@@ -218,6 +232,7 @@ in place, play, delete (asks first; it can't be undone).
 | Ctrl+D / L / J / Q | duplicate, delete line, join, toggle comment |
 | Ctrl+Shift+Up / Down | move lines |
 | Ctrl+U / Ctrl+Shift+U | lower / UPPER case |
+| Ctrl+Space; Up / Down, Tab / Enter, Esc | word completion: show the list; pick, use the word, close |
 | Ctrl+click, Ctrl+Alt+Up / Down, Ctrl+Shift+D | add a caret, above / below, next occurrence (Ctrl+D with the VS Code setting) |
 | Ctrl+F2, F2 / Shift+F2, Ctrl+Shift+F2 | toggle a bookmark, next / previous bookmark, clear them |
 | Alt+drag, Alt+Shift+arrows | column selection |
@@ -239,7 +254,9 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
 
 ## Honest limits (vs Notepad++ / VS Code)
 
-- **No code folding, no auto-complete / IntelliSense, no language servers, no plugins, no spell check.** Highlighting is lexical
+- **No code folding, no IntelliSense, no language servers, no plugins, no spell check.** Word completion (1.3) only knows the
+  words in the open tabs (no keywords lists, no members, no function hints); in large-file mode (past 20 MB) it looks at the 128K
+  characters around the caret only. Highlighting is lexical
   (no semantic colours): JavaScript regex literals and C++ raw strings aren't recognised, HTML's `<script>` / `<style>` contents
   are plain, Markdown is line-based (no setext headings or nested emphasis), YAML block scalars are plain.
 - The listed 27 languages + plain text, and user-defined ones (keywords, comments, strings, numbers - no folding, no themes beyond
@@ -279,7 +296,7 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
 - `.\build.ps1` builds `HallowNotes.exe` (+ `HallowNotes.exe.config`, WPF's per-monitor DPI switch; the embedded `app.manifest` is
   per-monitor DPI aware v2 like Hallow Capture 1.1) with `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` (C# 5, .NET 4.8,
   WPF built in code, `Theme.xaml` loaded at runtime), and copies both into `package\`.
-- `.\build.ps1 -Tests` also builds `tests\NotesTests.exe` (`NotesTests.cs` + `NotesTests12.cs`): 637 checks - piece table (6,000 random edits vs a StringBuilder),
+- `.\build.ps1 -Tests` also builds `tests\NotesTests.exe` (`NotesTests.cs` + `NotesTests12.cs` + `NotesTests13.cs`): 733 checks - piece table (6,000 random edits vs a StringBuilder),
   undo / redo / dirty, editing keys, several carets and column selection, every lexer on samples (+ no lexer throws in any
   state), incremental re-lex vs a fresh lex, find / replace / regex / block boundaries, encodings round trip and detection, line
   endings, diff (300 random cases vs LCS), JSON / XML, text tools and hashes, macros, session backup / restore of unsaved text,
@@ -288,19 +305,24 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
   lexers on samples, user language files (parse, load, override, errors, save-to-apply), bookmarks moving with edits, merge (every
   case of ReplaceLines, Alt+Left / Right, undo, refresh, closed tab, saved-file side, 200 random pairs made equal), saved macros
   (save / replace / rename / delete / play N times / to the end, settings.json round trip, 1.1 settings), HTML encode / decode,
-  SHA-1 / SHA-512, the Ctrl+D setting, and the session keeping bookmarks and both scroll positions (and a 1.1 session.json).
+  SHA-1 / SHA-512, the Ctrl+D setting, and the session keeping bookmarks and both scroll positions (and a 1.1 session.json);
+  1.3: word completion (matching and order, case, accept + one-step undo, Esc and the keys that close it, the setting and
+  Ctrl+Space, macros, words with digits / `_`, the word counts after 1,500 random edits and during a background count vs a fresh
+  count, reload, the list drawn below / above the caret, and a 5 MB file's lookup times).
   `--only=<section>` runs one section.
   Everything it writes is inside `HALLOW_NOTES_TESTDIR` (a temp folder, refused elsewhere), the clipboard is a fake, no window is
   shown, and the folder is removed file by file.
 - `HallowNotes.exe --snap <folder>` draws code (dirty tabs, highlighting, minimap), find / replace, find-in-files results,
   compare, split view with whitespace and the "changed on disk" bar, at 1280 and 900 px, dark and light; every Settings page in
   both looks; and one picture per language - from made-up text only, with a fake clipboard and nothing saved. 1.2 adds merge
-  (1280 / 560), bookmarks, the save-a-macro prompt, Settings > Macros, the whole Editor page and a user-defined language.
+  (1280 / 560), bookmarks, the save-a-macro prompt, Settings > Macros, the whole Editor page and a user-defined language; 1.3
+  the word completion list (900 / 560).
 - `tools\gen-icons.ps1` copies the Font Awesome path data it needs from the sibling apps' `Icons.g.cs` (nothing downloaded);
   `tools\make-icon.ps1` draws `src\hallow.ico`.
 - Source map: `TextModel.cs` (piece table, snapshots), `Document.cs` (undo groups, files), `Encodings.cs`, `Lexers.cs` +
   `Languages.cs`, `EditorView.cs` (the control: rendering, carets, input), `Host.cs` (scroll bars, minimap), `Search.cs` (find,
-  replace, find in files, Hallow Find index reader), `Diff.cs`, `Tools.cs` (formatters, line tools, macros), `MainWindow*.cs`,
+  replace, find in files, Hallow Find index reader), `Diff.cs`, `Tools.cs` (formatters, line tools, macros), `Words.cs` (1.3: word counts and
+  completion), `MainWindow*.cs`,
   `SettingsWindow.cs`, `App.cs`, the family files (`Family.cs`, `Hallow.cs`, `Look.cs`, `Updater.cs`, `Theme.xaml`).
 - Family pipe `HallowFamily.Notes.<user>`: `ping`, `status`, `open [<file>[:line[:col]]]`, `menu`, `invoke <id>` (new-tab, open,
   find-in-files, settings), `quit`. `HallowNotes.exe --cmd <line>` prints the reply (0 ok, 1 error, 2 not running).

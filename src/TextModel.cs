@@ -150,6 +150,7 @@ namespace HallowNotes
         int length, lines;
         public int Version { get; private set; }
         public event Action<ChangeInfo> Changed;
+        public event Action<int, int> Changing;   // v1.3: (pos, removed length) just before an edit
 
         public PieceTable() : this(new CharBuffer("")) { }
         public PieceTable(string text) : this(new CharBuffer(text ?? "")) { }
@@ -254,6 +255,7 @@ namespace HallowNotes
             if (pos < 0 || len < 0 || pos + len > length) throw new ArgumentOutOfRangeException("pos");
             text = text ?? "";
             if (len == 0 && text.Length == 0) return;
+            var pre = Changing; if (pre != null) pre(pos, len);   // v1.3: the text is still the old one here (the word index reads it)
             var info = new ChangeInfo { Pos = pos, RemovedLen = len, InsertedLen = text.Length, Line = LineOf(pos) };
             if (len > 0) info.LinesRemoved = DeleteRaw(pos, len);
             if (text.Length > 0) { InsertRaw(pos, text); info.LinesInserted = CountNl(text); }

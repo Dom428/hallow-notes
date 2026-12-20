@@ -103,6 +103,9 @@ namespace HallowNotes
         {
             get { return FilePath != null ? System.IO.Path.GetFileName(FilePath) : "new " + Math.Max(1, Untitled); }
         }
+        // v1.3: the words in this document (for word completion), made the first time they're asked for
+        WordIndex words;
+        public WordIndex Words { get { if (words == null) words = new WordIndex(this); return words; } }
         public bool IsLarge { get { return Text.Length > LargeChars; } }
         public bool Highlight { get { return !IsLarge && Lang != null && Lang.Lexer != null; } }
         public string IndentUnit { get { return InsertSpaces ? new string(' ', TabSize) : "\t"; } }

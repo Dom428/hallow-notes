@@ -47,6 +47,7 @@ namespace HallowNotes.Tests
                 Kv("diff", DiffTests), Kv("pretty", PrettyTests), Kv("tools", ToolTests), Kv("macro", MacroTests), Kv("session", SessionTests),
                 Kv("args", ArgTests), Kv("fif", FindInFilesTests), Kv("view", ViewTests), Kv("pipe", PipeAndStatus),
                 Kv("languages12", Languages12), Kv("udl", UserLanguageTests), Kv("bookmarks", BookmarkTests), Kv("merge", MergeTests), Kv("macros12", SavedMacroTests), Kv("tools12", Tools12), Kv("session12", Session12),
+                Kv("complete13", CompletionTests), Kv("settings13", CompletionSettings), Kv("words13", CompletionWordChars), Kv("index13", WordIndexTests), Kv("big13", CompletionBig),
                 Kv("typing", TypingLatency), Kv("big", BigFile) };
             foreach (var s in sections)
             {

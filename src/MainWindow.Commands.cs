@@ -61,7 +61,7 @@ namespace HallowNotes
                 Item("Undo", V(v => v.Undo()), false, "Ctrl+Z"), Item("Redo", V(v => v.Redo()), false, "Ctrl+Y"), null,
                 Item("Cut", V(v => v.Cut()), false, "Ctrl+X"), Item("Copy", V(v => v.Copy()), false, "Ctrl+C"), Item("Paste", V(v => v.Paste()), false, "Ctrl+V"), Item("Select all", V(v => v.SelectAll()), false, "Ctrl+A"), null,
                 Item("Duplicate line", V(v => v.DuplicateLines()), false, S.CtrlDNext ? "Ctrl+Shift+D" : "Ctrl+D"), Item("Delete line", V(v => v.DeleteLines()), false, "Ctrl+L"), Item("Move line up", V(v => v.MoveLines(true)), false, "Ctrl+Shift+Up"), Item("Move line down", V(v => v.MoveLines(false)), false, "Ctrl+Shift+Down"),
-                Item("Join lines", V(v => v.JoinLines()), false, "Ctrl+J"), Item("Toggle comment", V(v => v.ToggleComment()), false, "Ctrl+Q"), null,
+                Item("Join lines", V(v => v.JoinLines()), false, "Ctrl+J"), Item("Toggle comment", V(v => v.ToggleComment()), false, "Ctrl+Q"), Item("Complete word", V(v => v.ShowSuggestions(true)), false, "Ctrl+Space"), null,
                 caseMenu, sort, Item("Remove duplicate lines", V(v => Transform(v, s => TextTools.RemoveDuplicates(s, v.Document.EolText, false), true))), Item("Remove consecutive duplicate lines", V(v => Transform(v, s => TextTools.RemoveDuplicates(s, v.Document.EolText, true), true))),
                 Item("Trim trailing spaces", V(v => Transform(v, TextTools.TrimTrailing, true))), null,
                 Item("Add next occurrence", V(v => v.AddNextOccurrence()), false, S.CtrlDNext ? "Ctrl+D" : "Ctrl+Shift+D"), Item("Add caret above", V(v => v.HandleKey(Key.Up, ModifierKeys.Control | ModifierKeys.Alt)), false, "Ctrl+Alt+Up"), Item("Add caret below", V(v => v.HandleKey(Key.Down, ModifierKeys.Control | ModifierKeys.Alt)), false, "Ctrl+Alt+Down"),
@@ -925,7 +925,7 @@ namespace HallowNotes
         void ShowShortcuts()
         {
             var text = "Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+W close, Ctrl+Shift+T reopen, Ctrl+Tab next tab\n" +
-                "Edit: Ctrl+D duplicate, Ctrl+L delete line, Ctrl+Shift+Up/Down move lines, Ctrl+J join, Ctrl+Q comment, Ctrl+U / Ctrl+Shift+U case\n" +
+                "Edit: Ctrl+D duplicate, Ctrl+L delete line, Ctrl+Shift+Up/Down move lines, Ctrl+J join, Ctrl+Q comment, Ctrl+U / Ctrl+Shift+U case, Ctrl+Space complete a word\n" +
                 "Carets: Ctrl+click add, Alt+drag or Alt+Shift+arrows column, Ctrl+Alt+Up/Down add above/below, " + (S.CtrlDNext ? "Ctrl+D next occurrence (Ctrl+Shift+D duplicates)" : "Ctrl+Shift+D next occurrence") + ", Esc one caret\n" +
                 "Search: Ctrl+F find, Ctrl+H replace, Ctrl+Shift+F find in files, F3 / Shift+F3, Ctrl+G go to line, Ctrl+B bracket  ·  Bookmarks: Ctrl+F2 toggle, F2 / Shift+F2 next / previous\n" +
                 "Compare: F8 / Shift+F8 next / previous change, Alt+Right / Alt+Left copy it across, Ctrl+Z undo the copy\n" +

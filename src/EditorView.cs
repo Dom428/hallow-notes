@@ -51,6 +51,7 @@ namespace HallowNotes
     public static class EdColors
     {
         public static Brush Bg, Text, Gutter, GutterText, GutterCur, CurLine, Sel, SelBlur, Caret, Ws, Bracket, Find, FindCur, Added, Removed, Changed, Filler, Ruler, Bookmark;
+        public static Brush Pop, PopBorder, PopShadow, PopSel;   // v1.3: the word list
         public static Brush[] Tok = new Brush[32];
         static Brush F(string hex) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); b.Freeze(); return b; }
         static Brush F(byte a, Color c) { var b = new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B)); b.Freeze(); return b; }
@@ -65,6 +66,7 @@ namespace HallowNotes
             Caret = F(Accent.TextHex); Bookmark = F(Accent.TextHex); Ws = F(l ? "#C6BFD3" : "#4A4258"); Ruler = F(l ? "#ECE8F3" : "#221C2B");
             Bracket = F(l ? (byte)0x30 : (byte)0x40, l ? Colors.Black : Colors.White);
             Find = F(l ? "#55F2C14E" : "#55F2C14E"); FindCur = F(l ? "#AAF2C14E" : "#99F2C14E");
+            Pop = F(l ? "#FFFFFF" : "#221C2B"); PopBorder = F(l ? "#DDD7E6" : "#3A3247"); PopShadow = F(l ? "#18000000" : "#50000000"); PopSel = F(l ? (byte)0x2E : (byte)0x40, acc);
             Added = F(l ? "#2E1E8E4F" : "#336ED28C"); Removed = F(l ? "#2EC2333F" : "#33E05A64"); Changed = F(l ? "#2E7A5CC0" : "#33A98BE0"); Filler = F(l ? "#F1EEF6" : "#1D1825");
             string[] dark = { "#E6E1EF", "#C69CF4", "#7FD6E8", "#A5D98A", "#F2C46D", "#7C7591", "#E8A0C8", "#B8B2C6", "#82AAFF", "#F28B82", "#F2C46D", "#FFB38A", "#82AAFF", "#FF9E7A", "#C69CF4", "#E6C07B", "#82AAFF", "#A5D98A", "#B8B2C6" };
             string[] light = { "#1E1A26", "#7A3EC8", "#0B6E80", "#2F7D32", "#9A5700", "#7D768C", "#A0306E", "#5A5468", "#2457C5", "#B4232C", "#9A5700", "#B0480E", "#2457C5", "#C04A1E", "#7A3EC8", "#8F5B00", "#2457C5", "#2F7D32", "#5A5468" };
@@ -82,7 +84,7 @@ namespace HallowNotes
 
         Document doc;
         public List<Sel> Sels = new List<Sel> { new Sel(0, 0) };
-        readonly DrawingVisual textLayer = new DrawingVisual(), caretLayer = new DrawingVisual();
+        readonly DrawingVisual textLayer = new DrawingVisual(), caretLayer = new DrawingVisual(), popupLayer = new DrawingVisual();
         readonly VisualCollection kids;
         readonly DispatcherTimer blink = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(530) };
         GlyphTypeface gt; Typeface tf; double fontSize = 13, cellW = 7, lineH = 17, baseline = 13; string fontName = "";
@@ -107,7 +109,7 @@ namespace HallowNotes
 
         public EditorView()
         {
-            kids = new VisualCollection(this) { textLayer, caretLayer };
+            kids = new VisualCollection(this) { textLayer, caretLayer, popupLayer };
             Focusable = true; FocusVisualStyle = null; ClipToBounds = true; Cursor = Cursors.IBeam;
             KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.None);
             KeyboardNavigation.SetDirectionalNavigation(this, KeyboardNavigationMode.None);
@@ -117,7 +119,7 @@ namespace HallowNotes
             blink.Tick += (s, e) => { caretLayer.Opacity = caretLayer.Opacity > 0 ? 0 : 1; };
             SetFont("", 13);
             SizeChanged += (s, e) => Invalidate();
-            IsKeyboardFocusedChanged += (s, e) => { if (IsKeyboardFocused) { caretLayer.Opacity = 1; blink.Start(); } else { blink.Stop(); caretLayer.Opacity = 0; } Invalidate(); };
+            IsKeyboardFocusedChanged += (s, e) => { if (IsKeyboardFocused) { caretLayer.Opacity = 1; blink.Start(); } else { blink.Stop(); caretLayer.Opacity = 0; suggest = null; } Invalidate(); };
             Unloaded += (s, e) => blink.Stop();
             Loaded += (s, e) => { if (IsKeyboardFocused) blink.Start(); };
             Document = new Document();
@@ -156,7 +158,7 @@ namespace HallowNotes
                 if (doc != null) doc.Changed -= OnDocChanged;
                 doc = value ?? new Document();
                 doc.Changed += OnDocChanged;
-                Sels = new List<Sel> { new Sel(0, 0) }; topLine = topSub = 0; hOff = 0; widest = 0; rectMode = false;
+                Sels = new List<Sel> { new Sel(0, 0) }; topLine = topSub = 0; hOff = 0; widest = 0; rectMode = false; suggest = null;
                 Invalidate(); FireCaret();
             }
         }
@@ -174,7 +176,7 @@ namespace HallowNotes
             {
                 // an edit from somewhere else (the other split pane, undo, reload, replace all): carets follow the text
                 foreach (var s in Sels) { s.Anchor = MapThrough(s.Anchor, c); s.Caret = MapThrough(s.Caret, c); }
-                Clamp();
+                Clamp(); suggest = null;
             }
             if (topLine >= doc.Text.LineCount) { topLine = Math.Max(0, doc.Text.LineCount - 1); topSub = 0; }
             Invalidate();
@@ -239,7 +241,7 @@ namespace HallowNotes
         }
         void AfterMove(bool scroll)
         {
-            doc.Seal();
+            doc.Seal(); suggest = null;
             FindBracket();
             if (scroll) EnsureVisible(Caret);
             caretLayer.Opacity = 1; blink.Stop(); if (IsKeyboardFocused) blink.Start();
@@ -495,6 +497,7 @@ namespace HallowNotes
                             dc.DrawRoundedRectangle(EdColors.Bookmark, null, new Rect(2, r * lineH + 2, 4, Math.Max(4, lineH - 4)), 2, 2);
             }
             RenderCarets();
+            RenderPopup();
             UpdateBars();
             RenderCount++; LastRenderMs = sw.Elapsed.TotalMilliseconds;
             var rh = Rendered; if (rh != null) rh();
@@ -767,7 +770,7 @@ namespace HallowNotes
             if (string.IsNullOrEmpty(text) || ReadOnly) return;
             if (Recorder != null) Recorder(new MacroStep { Text = text });
             text = text.Replace("\r\n", "\n").Replace('\r', '\n');
-            if (text == "\n") { NewLine(); return; }
+            if (text == "\n") { suggest = null; NewLine(); return; }
             var edits = new List<Edit>();
             foreach (var s in Ordered())
             {
@@ -793,6 +796,10 @@ namespace HallowNotes
             }
             bool word = text.Length == 1 && !char.IsWhiteSpace(text[0]);
             ApplyEdits(edits, word ? "type" : null, true);
+            // v1.3: a letter / digit / _ opens (or narrows) the word list; anything else closes it
+            bool open = suggest != null;
+            if (text.Length == 1 && WordIndex.IsWordChar(text[0]) && (SuggestWords || open)) ShowSuggestions(open);
+            else CloseSuggestions();
         }
 
         public void NewLine()
@@ -1193,6 +1200,20 @@ namespace HallowNotes
             bool ctrl = (mods & ModifierKeys.Control) != 0, shift = (mods & ModifierKeys.Shift) != 0, alt = (mods & ModifierKeys.Alt) != 0;
             bool handled = true; bool record = true;
             int page = Math.Max(1, VisibleRows - 1);
+            // v1.3: the word list takes Up / Down / Page Up / Page Down, Tab / Enter (accept) and Esc while it's open
+            if (suggest != null && (Recorder != null || Playing)) CloseSuggestions();
+            if (suggest != null && !ctrl && !alt)
+            {
+                switch (key)
+                {
+                    case Key.Up: SuggestMove(-1); return true;
+                    case Key.Down: SuggestMove(1); return true;
+                    case Key.PageUp: SuggestMove(-WordComplete.Max); return true;
+                    case Key.PageDown: SuggestMove(WordComplete.Max); return true;
+                    case Key.Tab: case Key.Enter: if (!shift) { AcceptSuggestion(); return true; } break;
+                    case Key.Escape: CloseSuggestions(); return true;
+                }
+            }
             if (alt && shift && !ctrl && (key == Key.Up || key == Key.Down || key == Key.Left || key == Key.Right))
             {
                 // grow a column selection
@@ -1264,13 +1285,102 @@ namespace HallowNotes
                             case Key.Q: case Key.OemQuestion: case Key.Divide: ToggleComment(); break;
                             case Key.B: case Key.OemCloseBrackets:
                                 { int m = BracketPartner; if (m >= 0) Move(s => shift ? m + 1 : m, shift, false); break; }
+                            case Key.Space: if (shift) { handled = false; break; } record = false; ShowSuggestions(true); break;   // v1.3: the word list on demand
                             default: handled = false; break;
                         }
                     }
                     break;
             }
             if (handled && record && Recorder != null && !(ctrl && (key == Key.C || key == Key.A && false))) Recorder(new MacroStep { Key = key, Mods = mods });
+            if (handled && suggest != null && !(ctrl && key == Key.Space)) CloseSuggestions();   // any other editing / moving key closes the list
             return handled;
+        }
+
+        // ================================================================ v1.3: word completion
+        public static bool SuggestWords = true;   // setting "Suggest words as I type" (Ctrl+Space works either way)
+        public static bool Playing;               // a macro is playing: no list (macros replay their keys exactly)
+        public const int SuggestAfter = 3;        // letters typed before the list pops up by itself
+        public Func<IEnumerable<Document>> OtherDocs;   // the open documents (the window sets it); words from these come after this one's
+        List<string> suggest; int suggestSel, suggestFrom; Rect suggestRect = Rect.Empty; double suggestItemH = 1;
+        public bool SuggestOpen { get { return suggest != null; } }
+        public IList<string> Suggestions { get { return suggest != null ? suggest.AsReadOnly() : new List<string>().AsReadOnly(); } }
+        public int SuggestIndex { get { return suggest != null ? suggestSel : -1; } }
+        public Rect SuggestRect { get { return suggestRect; } }
+        public double LastSuggestMs;
+        // opens the list for the word before the caret (onDemand: Ctrl+Space - any length, even none); false when there's nothing to offer
+        public bool ShowSuggestions(bool onDemand)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                suggest = null;
+                if (ReadOnly || doc.ReadOnly || Recorder != null || Playing || Sels.Count != 1 || !Primary.Empty) { Invalidate(); return false; }
+                int caret = Caret, line = doc.Text.LineOf(caret), ls = doc.Text.LineStart(line), le = doc.Text.LineEnd(line);
+                int a = caret; while (a > ls && caret - a <= WordIndex.MaxLen && WordIndex.IsWordChar(doc.Text.CharAt(a - 1))) a--;
+                int b = caret; while (b < le && b - a <= WordIndex.MaxLen && WordIndex.IsWordChar(doc.Text.CharAt(b))) b++;
+                if (caret - a > WordIndex.MaxLen || (!onDemand && caret - a < SuggestAfter)) { Invalidate(); return false; }
+                string prefix = doc.Text.GetText(a, caret - a);
+                if (prefix.Length > 0 && char.IsDigit(prefix[0])) { Invalidate(); return false; }   // a number
+                var list = WordComplete.Suggest(doc, caret, OtherDocs != null ? OtherDocs() : null, prefix, doc.Text.GetText(a, b - a));
+                if (list.Count > 0) { suggest = list; suggestSel = 0; suggestFrom = a; }
+                Invalidate();
+                return suggest != null;
+            }
+            finally { LastSuggestMs = sw.Elapsed.TotalMilliseconds; }
+        }
+        public void CloseSuggestions() { if (suggest == null) return; suggest = null; Invalidate(); }
+        public void SuggestMove(int by)
+        {
+            if (suggest == null) return;
+            suggestSel = Math.Max(0, Math.Min(suggest.Count - 1, suggestSel + by));
+            RenderPopup();
+        }
+        // replaces the typed start of the word with the chosen word (its own case), in one undo step
+        public bool AcceptSuggestion()
+        {
+            if (suggest == null) return false;
+            var w = suggest[suggestSel]; int from = suggestFrom, caret = Caret;
+            suggest = null;
+            if (from > caret || Sels.Count != 1) { Invalidate(); return false; }
+            doc.Seal();
+            ApplyEdits(new List<Edit> { new Edit(from, caret - from, w, -1) }, null, true);
+            doc.Seal();
+            Invalidate();
+            return true;
+        }
+        void RenderPopup()
+        {
+            using (var dc = popupLayer.RenderOpen())
+            {
+                suggestRect = Rect.Empty;
+                if (suggest == null || EdColors.Pop == null) return;
+                Point p; if (!PosToPoint(suggestFrom, out p)) return;
+                double W = ActualWidth, H = ActualHeight;
+                if (double.IsNaN(W) || W <= 0) W = Width > 0 ? Width : 800;
+                if (double.IsNaN(H) || H <= 0) H = Height > 0 ? Height : 600;
+                float ppd = 1f; try { ppd = (float)VisualTreeHelper.GetDpi(this).PixelsPerDip; } catch { }
+                double itemH = Math.Ceiling(lineH * 1.3), padX = Math.Round(cellW * 1.4), padY = 4;
+                int cells = 0; foreach (var s in suggest) cells = Math.Max(cells, Cells(s, 0, s.Length));
+                double w = Math.Max(cellW * 14, cells * cellW + padX * 2), h = suggest.Count * itemH + padY * 2;
+                double x = p.X - padX, y = p.Y + lineH + 2;
+                if (y + h > H && p.Y - h - 2 >= 0) y = p.Y - h - 2;   // no room below: above the line
+                if (x + w > W - 4) x = W - 4 - w;
+                if (x < GutterWidth + 2) x = GutterWidth + 2;
+                x = Math.Round(x) + 0.5; y = Math.Round(y) + 0.5;
+                var r = new Rect(x, y, w, h); suggestRect = r; suggestItemH = itemH;
+                dc.DrawRoundedRectangle(EdColors.PopShadow, null, new Rect(x - 1, y + 1, w + 2, h + 3), 8, 8);
+                dc.DrawRoundedRectangle(EdColors.Pop, new Pen(EdColors.PopBorder, 1), r, 7, 7);
+                int typed = Math.Max(0, Math.Min(Caret - suggestFrom, WordIndex.MaxLen));
+                for (int i = 0; i < suggest.Count; i++)
+                {
+                    double iy = y + padY + i * itemH;
+                    if (i == suggestSel) dc.DrawRoundedRectangle(EdColors.PopSel, null, new Rect(x + 4, iy, w - 8, itemH), 5, 5);
+                    var s = suggest[i]; int k = Math.Min(typed, s.Length);
+                    double by = Math.Round(iy + (itemH - lineH) / 2 + baseline);
+                    DrawPlain(dc, s.Substring(0, k), x + padX, by, EdColors.Caret, ppd);          // what was typed, in the accent
+                    DrawPlain(dc, s.Substring(k), x + padX + Cells(s, 0, k) * cellW, by, EdColors.Text, ppd);
+                }
+            }
         }
         void AddCaretVertical(int dir)
         {
@@ -1299,6 +1409,12 @@ namespace HallowNotes
             base.OnMouseLeftButtonDown(e);
             Focus(); e.Handled = true;
             var pt = e.GetPosition(this); lastMouse = pt;
+            if (suggest != null && suggestRect.Contains(pt))   // v1.3: a click on the word list picks that word
+            {
+                int i = (int)((pt.Y - suggestRect.Top - 4) / suggestItemH);
+                if (i >= 0 && i < suggest.Count) { suggestSel = i; AcceptSuggestion(); }
+                return;
+            }
             int line, cell; int pos = PointToPos(pt, out line, out cell);
             var mods = Keyboard.Modifiers;
             bool ctrl = (mods & ModifierKeys.Control) != 0, shift = (mods & ModifierKeys.Shift) != 0, alt = (mods & ModifierKeys.Alt) != 0;
