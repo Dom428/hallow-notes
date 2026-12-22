@@ -2,13 +2,28 @@
 
 A Notepad++-style text and code editor for Windows 11 - tabs that come back next time (unsaved ones included), highlighting for
 27 languages (and your own, from a small text file), several carets and column selection, find / replace with regular
-expressions, find in files, compare and merge two files, bookmarks, saved macros, word completion from the open tabs, JSON / XML formatting and the usual line tools - with **its own editor control**: a piece table drawn line by line with
+expressions, find in files, compare and merge two files, bookmarks and bookmark tools, saved macros, word completion from the open tabs, ~40 encodings, printing, JSON / XML formatting and the usual line tools - with **its own editor control**: a piece table drawn line by line with
 `GlyphRun`s, so a 200 MB log opens in about half a second and typing in a 100,000-line file stays well under a frame. No
 third-party libraries; built with the C# compiler that ships with Windows. Part of the Hallow family (the family pipe,
 `status.json`, `theme.json` light / dark + accent, crash reports on this PC, updates from GitHub that ask first, `--snap`).
 
 It's a normal windowed app with no tray icon. The first `HallowNotes.exe` owns the window and answers the family pipe; starting
 it again (`HallowNotes.exe file.txt:120`, "Open with", drag and drop) hands the file to that window as a new tab.
+
+**New in 1.4:**
+- **More encodings**: besides UTF-8 and Windows-1252, the Encoding menu (or the status bar) can **reopen a file with** or
+  **convert it to** UTF-16 LE / BE and UTF-32 LE / BE, each with or without a BOM, and about 30 code pages grouped by region like
+  Notepad++'s "Character sets": Windows-1250 to 1258, ISO-8859-1 to -15, KOI8-R / KOI8-U, DOS 437 / 850 / 866, Thai (874),
+  Shift-JIS and EUC-JP, GBK, GB18030 and Big5, Korean (949) and EUC-KR - all built into Windows' .NET, nothing to install.
+  Detection is as before (a BOM, UTF-16 without a BOM, valid UTF-8, else Windows-1252) plus UTF-32's BOM; a file in another code
+  page opens as Windows-1252 until you reopen it with the right one, and then saves in it byte for byte. UTF-16 files without a
+  BOM now stay without one when saved. Saving characters the encoding can't hold asks first (and offers UTF-8).
+- **Bookmark tools** (Search > Bookmarks, like Notepad++): **cut, copy, delete** the bookmarked lines, **paste to (replace)**
+  them, **remove the lines that aren't bookmarked**, **invert** the bookmarks, and **bookmark every line with a match** (the
+  find panel's bookmark button, or the menu). Each change to the text is one Ctrl+Z, and that puts the bookmarks back too.
+- **Print** (File > Print, Ctrl+P): a preview page by page with the editor's font, the light theme's colours (or black only),
+  **line numbers** and a **header** with the file name and "Page x of y" (each a switch, remembered); long lines wrap. Print...
+  opens Windows' print dialog and lays the pages out again for that printer's paper.
 
 **New in 1.3:** **Word completion** (like Notepad++'s auto-completion). After 3 letters of a word, a small list under the caret
 shows words already in your open tabs that start that way (any case; each keeps its own): this file's first, then the other
@@ -98,6 +113,13 @@ WPF's own composition and the GPU come on top (normally ~1 frame). A cold read o
   Page Up / Page Down pick, Tab or Enter (or a click) replaces the typed letters with the word, Esc or a non-word key closes it.
   Ctrl+Space (Edit > Complete word) opens it any time. A word you've typed only once (the one you're typing) isn't offered. Off
   while a macro records or plays, and with several carets. Settings > Editor > Word completion turns the automatic list off.
+- **Bookmark tools** (v1.4, Search > Bookmarks): cut / copy / delete the bookmarked lines (copy gives each with its line break),
+  paste to (replace) them (every bookmarked line becomes the clipboard's text, its breaks the document's own), remove the lines
+  that aren't bookmarked, invert, and bookmark the lines with a match of the find panel's text (case / word / regex as set). One
+  undo step each, bookmarks included; 100,000-line files take a few milliseconds (many lines are changed as one edit).
+- **Print** (v1.4, Ctrl+P): the preview shows each page as it will print (A4 or Letter by the PC's region until a printer is
+  chosen), with switches for line numbers, the header (file name, Page x of y) and colours; Page Up / Page Down turn pages.
+  Tabs print at the tab width, long lines wrap after a space when there's one in the second half of the row.
 - Line tools: duplicate (Ctrl+D), delete (Ctrl+L), move up / down (Ctrl+Shift+Up / Down), join (Ctrl+J), toggle comment (Ctrl+Q),
   UPPER / lower / Title case, sort (ascending, descending, ignoring case, numbers), remove duplicate / consecutive duplicate lines,
   trim trailing spaces, indent / outdent (Tab / Shift+Tab).
@@ -190,10 +212,17 @@ named in the Language menu and Settings > Editor (it never stops the app).
 - **Go to line** (Ctrl+G; `line:column` works too).
 
 ### Encodings and line endings
-- Detected on open: BOM (UTF-8, UTF-16 LE / BE), UTF-16 without a BOM (NUL pattern), strict UTF-8 (overlongs and surrogates
-  rejected), else **Windows-1252**. ASCII and Windows-1252 files are kept as bytes (half the memory).
-- Status bar / Encoding menu: **Reopen as** another encoding (reads the file again) or **Save as** another encoding (converts when
-  saved; saving characters Windows-1252 can't hold asks first and offers UTF-8).
+- Detected on open: BOM (UTF-8, UTF-16 LE / BE, v1.4: UTF-32 LE / BE), UTF-16 without a BOM (NUL pattern; v1.4: saved without
+  one too), strict UTF-8 (overlongs and surrogates rejected), else **Windows-1252**. ASCII and Windows-1252 files are kept as bytes
+  (half the memory).
+- Status bar / Encoding menu: **Reopen with encoding** (reads the file again) or **Convert to** (converts when saved; saving
+  characters the encoding can't hold asks first and offers UTF-8). v1.4: UTF-8 with / without BOM, UTF-16 and UTF-32 LE / BE with
+  / without BOM, then the code pages by region: Arabic (Windows-1256, ISO-8859-6), Baltic (1257, ISO-8859-4, -13), Central
+  European (1250, ISO-8859-2), Chinese (GB18030, GBK, Big5), Cyrillic (1251, ISO-8859-5, KOI8-R, KOI8-U, DOS 866), Greek (1253,
+  ISO-8859-7), Hebrew (1255, ISO-8859-8), Japanese (Shift-JIS, EUC-JP), Korean (949, EUC-KR), South European (ISO-8859-3), Thai
+  (874), Turkish (1254, ISO-8859-9), Vietnamese (1258), Western European (1252, ISO-8859-1, -15, DOS 850, 437). A character a code
+  page doesn't have is written as `?` (never a "best fit" look-alike). Reopening a file that has a BOM as "... without BOM" keeps
+  the BOM (it isn't shown as a character).
 - Line endings CRLF / LF / CR detected (the first 1,000 breaks vote), shown in the status bar, **converted** in one undo step;
   Enter and paste use the document's ending. CR-only (old Mac) files round-trip.
 
@@ -235,6 +264,7 @@ in place, play, delete (asks first; it can't be undone).
 | Ctrl+Space; Up / Down, Tab / Enter, Esc | word completion: show the list; pick, use the word, close |
 | Ctrl+click, Ctrl+Alt+Up / Down, Ctrl+Shift+D | add a caret, above / below, next occurrence (Ctrl+D with the VS Code setting) |
 | Ctrl+F2, F2 / Shift+F2, Ctrl+Shift+F2 | toggle a bookmark, next / previous bookmark, clear them |
+| Ctrl+P | print (preview, then Windows' print dialog) |
 | Alt+drag, Alt+Shift+arrows | column selection |
 | Esc | back to one caret |
 | Ctrl+B | matching bracket |
@@ -268,11 +298,14 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
 - Files up to 2 GB; a non-ASCII UTF-8 or UTF-16 file costs 2 bytes per character in memory. Regex searches are done in 4 MB
   blocks, so a single match longer than 64 KB can be missed in a file over 4 MB. Replace all with more than 2,000 matches rebuilds
   the text (fast, but undo keeps the old copy in memory). Find in files reads files up to 64 MB.
-- Encodings: UTF-8, UTF-16 LE / BE, Windows-1252 only (no Shift-JIS, GB2312, UTF-32 or other code pages); detection can't tell
-  Windows-1252 from other 8-bit code pages.
+- Encodings: the ~40 in the Encoding menu (v1.4); detection doesn't guess code pages - it can't tell Windows-1252 from other 8-bit
+  code pages or Shift-JIS / GBK, so those open as Windows-1252 until reopened with the right one, and UTF-32 without a BOM isn't
+  detected. Code pages other than Windows-1252 cost 2 bytes per character in memory.
+- Printing (v1.4) has no page range, no "selection only", no page setup of its own (margins are 0.625 inch; the printer dialog
+  picks the paper), no headers / footers beyond the file name and page number, and wrapped rows start at the left edge.
 - Macros record keys and typing, not menu commands or find / replace. Saved macros store keys, so a macro saved with Ctrl+D plays
   whatever Ctrl+D means at the time (the Keys setting).
-- No print, no tab drag-to-reorder or tear-off windows, one window per instance, no sessions other than "the last one",
+- No tab drag-to-reorder or tear-off windows, one window per instance, no sessions other than "the last one",
   no "file changed" detection for files on network drives that don't update timestamps.
 - Compare is line-based (no inline word highlights, no 3-way); merging copies one whole change at a time (no "copy all"), and a
   copied change takes the target file's line ending for its lines. Bookmarks are per line (Enter at the start of a bookmarked line
@@ -296,7 +329,7 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
 - `.\build.ps1` builds `HallowNotes.exe` (+ `HallowNotes.exe.config`, WPF's per-monitor DPI switch; the embedded `app.manifest` is
   per-monitor DPI aware v2 like Hallow Capture 1.1) with `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` (C# 5, .NET 4.8,
   WPF built in code, `Theme.xaml` loaded at runtime), and copies both into `package\`.
-- `.\build.ps1 -Tests` also builds `tests\NotesTests.exe` (`NotesTests.cs` + `NotesTests12.cs` + `NotesTests13.cs`): 733 checks - piece table (6,000 random edits vs a StringBuilder),
+- `.\build.ps1 -Tests` also builds `tests\NotesTests.exe` (`NotesTests.cs` + `NotesTests12.cs` + `NotesTests13.cs` + `NotesTests14.cs`): 1135 checks - piece table (6,000 random edits vs a StringBuilder),
   undo / redo / dirty, editing keys, several carets and column selection, every lexer on samples (+ no lexer throws in any
   state), incremental re-lex vs a fresh lex, find / replace / regex / block boundaries, encodings round trip and detection, line
   endings, diff (300 random cases vs LCS), JSON / XML, text tools and hashes, macros, session backup / restore of unsaved text,
@@ -308,7 +341,13 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
   SHA-1 / SHA-512, the Ctrl+D setting, and the session keeping bookmarks and both scroll positions (and a 1.1 session.json);
   1.3: word completion (matching and order, case, accept + one-step undo, Esc and the keys that close it, the setting and
   Ctrl+Space, macros, words with digits / `_`, the word counts after 1,500 random edits and during a background count vs a fresh
-  count, reload, the list drawn below / above the caret, and a 5 MB file's lookup times).
+  count, reload, the list drawn below / above the caret, and a 5 MB file's lookup times); 1.4: every encoding available, named and
+  read back from the session, each Unicode variant's BOM, detection and byte-identical save, a sample in every code page opened and
+  saved byte for byte, Shift-JIS left undetected then reopened, what each code page can't hold, Convert to / Reopen with in the
+  window and the grouped menus; the bookmark tools (copy, cut, delete, paste over, remove the others, invert, mark matches; last
+  lines without a break, CRLF, read-only, undo / redo with the bookmarks, 100,000 lines) through the window and the fake
+  clipboard; printing's tab expansion, wrapping, rows / columns per page, pagination and header text, pages drawn in memory
+  (white paper, dark text, colours on / off), the preview's pages and switches - nothing is ever sent to a printer.
   `--only=<section>` runs one section.
   Everything it writes is inside `HALLOW_NOTES_TESTDIR` (a temp folder, refused elsewhere), the clipboard is a fake, no window is
   shown, and the folder is removed file by file.
@@ -316,13 +355,15 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
   compare, split view with whitespace and the "changed on disk" bar, at 1280 and 900 px, dark and light; every Settings page in
   both looks; and one picture per language - from made-up text only, with a fake clipboard and nothing saved. 1.2 adds merge
   (1280 / 560), bookmarks, the save-a-macro prompt, Settings > Macros, the whole Editor page and a user-defined language; 1.3
-  the word completion list (900 / 560).
+  the word completion list (900 / 560); 1.4 the print preview (900 / 560, and without colours / line numbers), the Encoding menu,
+  its Reopen with / Convert to list and a region, Search > Bookmarks, and the find panel's bookmark button (900 / 560).
+  `--snap <folder> --only14` makes just the 1.4 pictures.
 - `tools\gen-icons.ps1` copies the Font Awesome path data it needs from the sibling apps' `Icons.g.cs` (nothing downloaded);
   `tools\make-icon.ps1` draws `src\hallow.ico`.
 - Source map: `TextModel.cs` (piece table, snapshots), `Document.cs` (undo groups, files), `Encodings.cs`, `Lexers.cs` +
   `Languages.cs`, `EditorView.cs` (the control: rendering, carets, input), `Host.cs` (scroll bars, minimap), `Search.cs` (find,
   replace, find in files, Hallow Find index reader), `Diff.cs`, `Tools.cs` (formatters, line tools, macros), `Words.cs` (1.3: word counts and
-  completion), `MainWindow*.cs`,
+  completion), `Bookmarks.cs` (1.4: bookmark tools), `Print.cs` (1.4: print layout, pages, preview), `MainWindow*.cs`,
   `SettingsWindow.cs`, `App.cs`, the family files (`Family.cs`, `Hallow.cs`, `Look.cs`, `Updater.cs`, `Theme.xaml`).
 - Family pipe `HallowFamily.Notes.<user>`: `ping`, `status`, `open [<file>[:line[:col]]]`, `menu`, `invoke <id>` (new-tab, open,
   find-in-files, settings), `quit`. `HallowNotes.exe --cmd <line>` prints the reply (0 ok, 1 error, 2 not running).

@@ -53,6 +53,8 @@ namespace HallowNotes
         public static Brush Bg, Text, Gutter, GutterText, GutterCur, CurLine, Sel, SelBlur, Caret, Ws, Bracket, Find, FindCur, Added, Removed, Changed, Filler, Ruler, Bookmark;
         public static Brush Pop, PopBorder, PopShadow, PopSel;   // v1.3: the word list
         public static Brush[] Tok = new Brush[32];
+        // the light theme's token colours (v1.4: printing uses them whatever the look)
+        public static readonly string[] LightTok = { "#1E1A26", "#7A3EC8", "#0B6E80", "#2F7D32", "#9A5700", "#7D768C", "#A0306E", "#5A5468", "#2457C5", "#B4232C", "#9A5700", "#B0480E", "#2457C5", "#C04A1E", "#7A3EC8", "#8F5B00", "#2457C5", "#2F7D32", "#5A5468" };
         static Brush F(string hex) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); b.Freeze(); return b; }
         static Brush F(byte a, Color c) { var b = new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B)); b.Freeze(); return b; }
         public static void Build()
@@ -69,7 +71,7 @@ namespace HallowNotes
             Pop = F(l ? "#FFFFFF" : "#221C2B"); PopBorder = F(l ? "#DDD7E6" : "#3A3247"); PopShadow = F(l ? "#18000000" : "#50000000"); PopSel = F(l ? (byte)0x2E : (byte)0x40, acc);
             Added = F(l ? "#2E1E8E4F" : "#336ED28C"); Removed = F(l ? "#2EC2333F" : "#33E05A64"); Changed = F(l ? "#2E7A5CC0" : "#33A98BE0"); Filler = F(l ? "#F1EEF6" : "#1D1825");
             string[] dark = { "#E6E1EF", "#C69CF4", "#7FD6E8", "#A5D98A", "#F2C46D", "#7C7591", "#E8A0C8", "#B8B2C6", "#82AAFF", "#F28B82", "#F2C46D", "#FFB38A", "#82AAFF", "#FF9E7A", "#C69CF4", "#E6C07B", "#82AAFF", "#A5D98A", "#B8B2C6" };
-            string[] light = { "#1E1A26", "#7A3EC8", "#0B6E80", "#2F7D32", "#9A5700", "#7D768C", "#A0306E", "#5A5468", "#2457C5", "#B4232C", "#9A5700", "#B0480E", "#2457C5", "#C04A1E", "#7A3EC8", "#8F5B00", "#2457C5", "#2F7D32", "#5A5468" };
+            string[] light = LightTok;
             var src = l ? light : dark;
             for (int i = 0; i < src.Length; i++) Tok[i] = F(src[i]);
         }

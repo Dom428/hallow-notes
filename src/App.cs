@@ -20,14 +20,14 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Hallow Notes")]
 [assembly: AssemblyCompany("Hallow")]
 [assembly: AssemblyDescription("A fast text and code editor: tabs, highlighting, multiple carets, find in files, compare")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 namespace HallowNotes
 {
     public static class Program
     {
-        public const string Version = "1.3";
+        public const string Version = "1.4";
         [STAThread]
         public static int Main(string[] args)
         {
@@ -41,6 +41,7 @@ namespace HallowNotes
             {
                 Snap.On = true; NotesSettings.Frozen = true;
                 var sa = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                Snaps.Only14 = args.Contains("--only14");   // v1.4: just the 1.4 pictures
                 Snaps.All(sa, args[si + 1]); return 0;
             }
             var files = FileArgs(args);

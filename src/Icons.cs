@@ -24,6 +24,7 @@ namespace HallowNotes
             { "Open", "folder-open" }, { "Save", "floppy-disk" }, { "All tabs", "chevron-down" },
             { "Copy to right", "arrow-right" }, { "Copy to left", "arrow-left" }, { "Refresh", "arrows-rotate" }, { "Play", "play" }, { "Delete", "trash" },
             { "Bookmarks", "bookmark" }, { "New language", "plus" }, { "Languages folder", "folder-open" },
+            { "Bookmark", "bookmark" }, { "Previous page", "chevron-left" }, { "Next page", "chevron-right" },   // v1.4
         };
         static readonly string[][] Prefixes = { new[] { "Update", "download" } };
         public static string ForLabel(string label)

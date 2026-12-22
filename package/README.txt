@@ -1,7 +1,17 @@
-Hallow Notes 1.3 - a fast text and code editor for Windows 11 (part of the Hallow family)
+Hallow Notes 1.4 - a fast text and code editor for Windows 11 (part of the Hallow family)
 
 INSTALL: double-click INSTALL.bat. It copies Hallow Notes to %LOCALAPPDATA%\Programs\Hallow Notes (no admin), adds Start menu and
 Desktop shortcuts and a Windows Settings > Apps entry. Nothing else on your PC is changed.
+
+NEW IN 1.4
+- More encodings: Encoding > Reopen with encoding / Convert to now has UTF-16 and UTF-32 (with or without BOM) and about 30
+  code pages by region - Windows-1250 to 1258, ISO-8859, KOI8-R, Shift-JIS, GB18030, GBK, Big5, Korean and more. A file in
+  one of them opens as Windows-1252 until you reopen it with the right one; then it saves in it byte for byte.
+- Bookmark tools (Search > Bookmarks): cut, copy, delete or paste over the bookmarked lines, remove the lines that aren't
+  bookmarked, invert the bookmarks, bookmark every line with a match (the bookmark button in the find panel). Ctrl+Z undoes
+  each one, bookmarks included.
+- Print (File > Print, Ctrl+P): a preview in the editor's font with colours, line numbers and a header with the file name and
+  "Page x of y" (each can be turned off), then Windows' print dialog.
 
 NEW IN 1.3
 - Word completion: after 3 letters, a small list of words already in your open tabs (this one first, the most used first).
@@ -31,7 +41,8 @@ WHAT IT DOES
 - Several carets (Ctrl+click), column selection (Alt+drag), find / replace with regular expressions, find in files (uses Hallow
   Find's index when it covers the folder), compare and merge two files side by side, bookmarks, JSON / XML format, sort lines,
   Base64 / URL / HTML, hashes, saved macros, word completion from your open tabs.
-- Opens a 200 MB log in about a second. Encodings: UTF-8 (with / without BOM), UTF-16 LE / BE, Windows-1252, detected on open.
+- Opens a 200 MB log in about a second. Encodings: UTF-8, UTF-16 and UTF-32 (with / without BOM), Windows-1252 (detected on
+  open) and about 30 more code pages to reopen with or convert to. Printing with a preview.
 
 OPEN TEXT FILES WITH IT (optional, your choice): right-click a .txt file > Open with > Choose another app > Hallow Notes >
 "Always". Hallow Notes never changes file associations itself. To undo: Windows Settings > Apps > Default apps.

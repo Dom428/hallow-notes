@@ -13,6 +13,7 @@ namespace HallowNotes
     {
         public readonly List<EditOp> Ops = new List<EditOp>();
         public object SelBefore, SelAfter;
+        public List<int> MarksBefore, MarksAfter;   // v1.4: bookmark tools put the bookmarks back on undo / redo
         public string Merge;   // typing / deleting keep adding to the same group until something else happens
         public DateTime Last;
     }
@@ -135,6 +136,8 @@ namespace HallowNotes
             else { g.SelAfter = selAfter; g.Last = DateTime.UtcNow; }
             CheckDirty();
         }
+        // v1.4: the open group gives these bookmarks back when it's undone / redone
+        public void GroupBookmarks(List<int> before, List<int> after) { if (open == null) return; open.MarksBefore = before; open.MarksAfter = after; }
         public void Seal() { if (undo.Count > 0) undo.Peek().Merge = null; }
         public void Replace(int pos, int len, string text)
         {
@@ -163,6 +166,7 @@ namespace HallowNotes
             if (undo.Count == 0 || open != null) return null;
             var g = undo.Pop();
             for (int i = g.Ops.Count - 1; i >= 0; i--) { var o = g.Ops[i]; Text.Replace(o.Pos, o.Inserted.Length, o.Removed); }
+            if (g.MarksBefore != null) SetBookmarks(g.MarksBefore);
             g.Merge = null; redo.Push(g); CheckDirty();
             return g.SelBefore;
         }
@@ -171,6 +175,7 @@ namespace HallowNotes
             if (redo.Count == 0 || open != null) return null;
             var g = redo.Pop();
             foreach (var o in g.Ops) Text.Replace(o.Pos, o.Removed.Length, o.Inserted);
+            if (g.MarksAfter != null) SetBookmarks(g.MarksAfter);
             undo.Push(g); CheckDirty();
             return g.SelAfter;
         }

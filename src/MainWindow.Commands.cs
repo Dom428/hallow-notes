@@ -48,7 +48,7 @@ namespace HallowNotes
             recent.Items.Add(new MenuItem { Header = "(none)", IsEnabled = false });
             return top("_File", new[] {
                 Item("New", () => NewTab(), false, "Ctrl+N"), Item("Open...", OpenDialog, false, "Ctrl+O"), recent, Item("Reopen closed tab", ReopenClosed, false, "Ctrl+Shift+T"), null,
-                Item("Save", () => Save(Active, false), false, "Ctrl+S"), Item("Save as...", () => Save(Active, true), false, "Ctrl+Shift+S"), Item("Save all", SaveAll), null,
+                Item("Save", () => Save(Active, false), false, "Ctrl+S"), Item("Save as...", () => Save(Active, true), false, "Ctrl+Shift+S"), Item("Save all", SaveAll), null, Item("Print...", () => ShowPrint(), false, "Ctrl+P"), null,
                 Item("Reload from disk", () => ReloadTab(Active, null)), Item("Close tab", () => { if (Active != null) CloseTab(Active, true); }, false, "Ctrl+W"), Item("Close all", () => { foreach (var t in Tabs.ToList()) if (!CloseTab(t, true)) break; }), null,
                 Item("Exit", () => Close(), false, "Alt+F4") }); });
             Func<Action<EditorView>, Action> V = a => () => { if (Active != null && Active.Diff == null) a(ActiveView); };
@@ -205,24 +205,48 @@ namespace HallowNotes
             }
             var sel = v.SelSnapshot(); d.SetAllText(sb.ToString(), sel, sel); d.InsertSpaces = toSpaces; UpdateStatus();
         }
-        MenuItem[] EncodingItems()
+        public MenuItem[] EncodingItems()
         {
             var d = Active != null && Active.Diff == null ? Active.Doc : null;
             if (d == null) return new[] { new MenuItem { Header = "(no file)", IsEnabled = false } };
             var list = new List<MenuItem>();
             list.Add(new MenuItem { Header = "This file: " + Encodings.Name(d.Encoding) + ", " + Encodings.EolName(d.Eol), IsEnabled = false });
             list.Add(null);
-            var re = new MenuItem { Header = "Reopen as (read the file again)", IsEnabled = d.FilePath != null && File.Exists(d.FilePath) };
-            foreach (var e in Encodings.All) { var ee = e; re.Items.Add(Item(Encodings.Name(e), () => { if (d.IsDirty && MessageBox.Show(this, "Reopening drops your unsaved changes. Go ahead?", "Hallow Notes", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return; ReloadTab(Active, ee); }, d.Encoding == e)); }
+            // v1.4: Unicode at the top, then the code pages by region
+            var re = new MenuItem { Header = "Reopen with encoding (read the file again)", IsEnabled = d.FilePath != null && File.Exists(d.FilePath) };
+            FillEncodings(re, d.Encoding, ee => { if (d.IsDirty && !SnapMode && MessageBox.Show(this, "Reopening drops your unsaved changes. Go ahead?", "Hallow Notes", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return; ReloadTab(Active, ee); });
             list.Add(re);
-            var conv = new MenuItem { Header = "Save as (convert when saved)" };
-            foreach (var e in Encodings.All) { var ee = e; conv.Items.Add(Item(Encodings.Name(e), () => { if (d.Encoding != ee) { d.Encoding = ee; d.MarkDirty(); UpdateStatus(); } }, d.Encoding == e)); }
+            var conv = new MenuItem { Header = "Convert to (when saved)" };
+            FillEncodings(conv, d.Encoding, ee => ConvertTo(d, ee));
             list.Add(conv);
             list.Add(null);
             list.Add(Item("Line endings: Windows (CRLF)", () => ConvertEol(Eol.CRLF), d.Eol == Eol.CRLF));
             list.Add(Item("Line endings: Unix (LF)", () => ConvertEol(Eol.LF), d.Eol == Eol.LF));
             list.Add(Item("Line endings: old Mac (CR)", () => ConvertEol(Eol.CR), d.Eol == Eol.CR));
             return list.ToArray();
+        }
+        public static void FillEncodings(MenuItem m, Enc current, Action<Enc> pick)
+        {
+            m.Items.Clear();
+            // UTF-32 (rare) in a submenu of its own, so the menu fits on a laptop screen
+            var u32 = new MenuItem { Header = "UTF-32" };
+            foreach (var e in Encodings.Unicode) { var ee = e; var it = Item(Encodings.Name(e), () => pick(ee), current == e); if (Encodings.CodePage(e) == 12000 || Encodings.CodePage(e) == 12001) { u32.Items.Add(it); if (current == e) u32.IsChecked = true; } else m.Items.Add(it); }
+            m.Items.Add(u32);
+            m.Items.Add(new Separator());
+            foreach (var g in Encodings.Groups)
+            {
+                var sub = new MenuItem { Header = g.Key, IsChecked = g.Value.Contains(current) };
+                foreach (var e in g.Value) { var ee = e; sub.Items.Add(Item(Encodings.Name(e), () => pick(ee), current == e)); }
+                m.Items.Add(sub);
+            }
+        }
+        // v1.4: "Convert to": the text stays, the next save writes it in the new encoding (says so when some characters won't fit)
+        public string ConvertTo(Document d, Enc to)
+        {
+            if (d == null || d.Encoding == to) return null;
+            d.Encoding = to; d.MarkDirty(); UpdateStatus(); SaveSessionSoon();
+            var m = Encodings.CanHold(d.Text.Snapshot(), to) ? "Saving writes " + d.Name + " as " + Encodings.Name(to) : "Some characters can't be stored in " + Encodings.Name(to) + " - saving will ask first";
+            Msg(m); return m;
         }
         public void ConvertEol(Eol to)
         {
@@ -263,7 +287,7 @@ namespace HallowNotes
                     case Key.H: ShowFind("replace"); return true;
                     case Key.G: ShowGoTo(); return true;
                     case Key.R: if (shift) { ToggleRecord(); return true; } break;
-                    case Key.P: if (shift) { PlayMacro(1); return true; } break;
+                    case Key.P: if (shift) PlayMacro(1); else ShowPrint(); return true;   // v1.4: Ctrl+P prints (with a preview)
                     case Key.OemPlus: case Key.Add: SetZoom(S.Zoom + 0.1); return true;
                     case Key.OemMinus: case Key.Subtract: SetZoom(S.Zoom - 0.1); return true;
                     case Key.D0: case Key.NumPad0: SetZoom(1); return true;
@@ -334,7 +358,8 @@ namespace HallowNotes
             b0.Children.Add(findStatus);
             var prev = Ui.Ghost("Previous", "Find previous (Shift+F3)", () => FindNext(false), true); var next = Ui.Ghost("Next", "Find next (F3)", () => FindNext(true), true);
             var count = Ui.Ghost("Count", "Count the matches", CountMatches);
-            foreach (var b in new[] { prev, next, count }) { b.Margin = new Thickness(2, 0, 0, 0); b0.Children.Add(b); }
+            var markAll = Ui.Ghost("Bookmark", "Bookmark every line with a match", () => BookmarkMatches(), true);   // v1.4
+            foreach (var b in new[] { prev, next, count, markAll }) { b.Margin = new Thickness(2, 0, 0, 0); b0.Children.Add(b); }
             findRowButtons = b0;
             var close = Ui.Ghost("Close", "Close (Esc)", HideFind, true); close.Margin = new Thickness(6, 0, 0, 0);
             b0.Children.Add(close);
@@ -736,6 +761,61 @@ namespace HallowNotes
             ShowInfo("bookmark", "Removed " + n + (n == 1 ? " bookmark." : " bookmarks."), new KeyValuePair<string, Action>("Undo", () => { d.SetBookmarks(keep); foreach (var x in Views) x.Invalidate(); HideInfo(); SaveSessionSoon(); }));
             SaveSessionSoon(); WriteStatus(false);
         }
+        // ---- v1.4: print (the preview window, whose Print button opens Windows' print dialog)
+        public PrintWindow ShowPrint()
+        {
+            if (Active == null || Active.Diff != null) { Msg("Open a file to print it"); return null; }
+            var pw = new PrintWindow(this, Active.Doc, Active.Doc.Name);
+            if (SnapMode || Paths.TestMode) return pw;   // never shown by snapshots or tests
+            pw.Owner = this; pw.Show();
+            return pw;
+        }
+        // ---- v1.4: bookmark tools (copy / cut / delete / paste over the bookmarked lines, remove the others, invert, mark matches)
+        static string LinesText(int n) { return n.ToString("N0") + (n == 1 ? " line" : " lines"); }
+        public string BookmarkTool(string what)
+        {
+            if (Active == null || Active.Diff != null) return null;
+            var v = ActiveView; var d = v.Document; var sel = v.SelSnapshot();
+            int n = BookmarkTools.Marked(d).Count; string m = null;
+            if (n == 0 && what != "invert") { Msg("No bookmarks - Ctrl+F2 adds one, or bookmark the lines with matches from the find panel."); return null; }
+            switch (what)
+            {
+                case "copy": EditorView.Board.SetText(BookmarkTools.Copy(d)); m = "Copied " + LinesText(n) + " (the bookmarked ones)"; break;
+                case "cut": EditorView.Board.SetText(BookmarkTools.Copy(d)); BookmarkTools.DeleteMarked(d, sel); m = "Cut " + LinesText(n) + " (Ctrl+Z puts them back)"; break;
+                case "delete": BookmarkTools.DeleteMarked(d, sel); m = "Deleted " + LinesText(n) + " (Ctrl+Z puts them back)"; break;
+                case "unmarked":
+                    int k = BookmarkTools.DeleteUnmarked(d, sel);
+                    m = k == 0 ? "Every line is bookmarked - nothing to remove" : "Removed " + LinesText(k) + " that weren't bookmarked (Ctrl+Z puts them back)"; break;
+                case "paste":
+                    var clip = EditorView.Board.GetText();
+                    if (string.IsNullOrEmpty(clip)) { m = "Nothing to paste - the clipboard has no text"; break; }
+                    BookmarkTools.PasteOver(d, clip, sel); m = "Pasted over " + LinesText(n) + " (Ctrl+Z undoes it)"; break;
+                case "invert":
+                    var old = BookmarkTools.Invert(d);
+                    ShowInfo("bookmark", "Bookmarks inverted: " + LinesText(d.Bookmarks.Count) + " bookmarked now.", new KeyValuePair<string, Action>("Undo", () => { d.SetBookmarks(old); foreach (var x in Views) x.Invalidate(); HideInfo(); SaveSessionSoon(); }));
+                    m = "Inverted the bookmarks"; break;
+                default: return null;
+            }
+            foreach (var x in Views) x.Invalidate();
+            Msg(m); UpdateStatus(); SaveSessionSoon(); WriteStatus(false);
+            return m;
+        }
+        // the find panel's query: every line with a match gets a bookmark
+        public string BookmarkMatches()
+        {
+            if (Active == null || Active.Diff != null) return null;
+            if (findBox != null) ReadFind();
+            if (string.IsNullOrEmpty(Find.Query)) { ShowFind("find"); Msg("Type what to look for, then Bookmark marks every line with it"); return null; }
+            System.Text.RegularExpressions.Regex rx;
+            try { rx = Search.Build(Find); } catch (ArgumentException e) { if (findStatus != null) { findStatus.Text = "Pattern error"; findStatus.ToolTip = e.Message; } return null; }
+            var d = Active.Doc; var old = new List<int>(d.Bookmarks); int matches;
+            int added = BookmarkTools.MarkMatches(d, rx, out matches);
+            foreach (var x in Views) x.Invalidate();
+            string m = matches == 0 ? "\"" + Find.Query + "\" not found" : "Bookmarked " + LinesText(added) + " with \"" + Find.Query + "\"" + (added == 0 ? " (they all had one)" : "") + " - F2 jumps between them";
+            if (added > 0) ShowInfo("bookmark", m, new KeyValuePair<string, Action>("Undo", () => { d.SetBookmarks(old); foreach (var x in Views) x.Invalidate(); HideInfo(); SaveSessionSoon(); }));
+            Msg(m); SaveSessionSoon(); WriteStatus(false);
+            return m;
+        }
         void GoToLine(EditorView v, int ln)
         {
             var t = v.Document.Text; ln = Math.Max(0, Math.Min(t.LineCount - 1, ln));
@@ -753,13 +833,23 @@ namespace HallowNotes
             }
             return res;
         }
-        void FillBookmarks(MenuItem m)
+        public void FillBookmarks(MenuItem m)
         {
             m.Items.Clear();
             m.Items.Add(Item("Toggle bookmark", () => ToggleBookmark(), false, "Ctrl+F2"));
             m.Items.Add(Item("Next bookmark", () => NextBookmark(true), false, "F2"));
             m.Items.Add(Item("Previous bookmark", () => NextBookmark(false), false, "Shift+F2"));
             m.Items.Add(Item("Clear all bookmarks", ClearBookmarks, false, "Ctrl+Shift+F2"));
+            // v1.4: the bookmark tools
+            m.Items.Add(new Separator());
+            m.Items.Add(Item("Bookmark lines with matches (the find text)", () => BookmarkMatches()));
+            m.Items.Add(Item("Invert bookmarks", () => BookmarkTool("invert")));
+            m.Items.Add(new Separator());
+            m.Items.Add(Item("Cut bookmarked lines", () => BookmarkTool("cut")));
+            m.Items.Add(Item("Copy bookmarked lines", () => BookmarkTool("copy")));
+            m.Items.Add(Item("Paste to (replace) bookmarked lines", () => BookmarkTool("paste")));
+            m.Items.Add(Item("Delete bookmarked lines", () => BookmarkTool("delete")));
+            m.Items.Add(Item("Remove lines that aren't bookmarked", () => BookmarkTool("unmarked")));
             var list = BookmarkList();
             m.Items.Add(new Separator());
             if (list.Count == 0) m.Items.Add(new MenuItem { Header = "No bookmarks in this tab", IsEnabled = false });
@@ -927,7 +1017,7 @@ namespace HallowNotes
             var text = "Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+W close, Ctrl+Shift+T reopen, Ctrl+Tab next tab\n" +
                 "Edit: Ctrl+D duplicate, Ctrl+L delete line, Ctrl+Shift+Up/Down move lines, Ctrl+J join, Ctrl+Q comment, Ctrl+U / Ctrl+Shift+U case, Ctrl+Space complete a word\n" +
                 "Carets: Ctrl+click add, Alt+drag or Alt+Shift+arrows column, Ctrl+Alt+Up/Down add above/below, " + (S.CtrlDNext ? "Ctrl+D next occurrence (Ctrl+Shift+D duplicates)" : "Ctrl+Shift+D next occurrence") + ", Esc one caret\n" +
-                "Search: Ctrl+F find, Ctrl+H replace, Ctrl+Shift+F find in files, F3 / Shift+F3, Ctrl+G go to line, Ctrl+B bracket  ·  Bookmarks: Ctrl+F2 toggle, F2 / Shift+F2 next / previous\n" +
+                "Search: Ctrl+F find, Ctrl+H replace, Ctrl+Shift+F find in files, F3 / Shift+F3, Ctrl+G go to line, Ctrl+B bracket  ·  Bookmarks: Ctrl+F2 toggle, F2 / Shift+F2 next / previous  ·  Ctrl+P print\n" +
                 "Compare: F8 / Shift+F8 next / previous change, Alt+Right / Alt+Left copy it across, Ctrl+Z undo the copy\n" +
                 "View: Alt+Z wrap, Ctrl+\\ split, Ctrl+wheel or Ctrl++ / Ctrl+- zoom, Ctrl+0 reset  ·  Macro: Ctrl+Shift+R record, Ctrl+Shift+P play";
             ShowInfo("keyboard", text, null);

@@ -1,7 +1,8 @@
 // Hallow Notes - "--snap <folder>": the main views drawn to PNGs in dark and light from made-up text only (nothing is read from or
 // written to disk except the PNGs, no pipe, no settings, a fake clipboard): code with highlighting and dirty tabs, find / replace,
 // find in files results, compare, split view, settings, and one picture per language (dark); v1.2: merge, bookmarks, saving a macro,
-// the macros page and a user-defined language; v1.3: the word completion list.
+// the macros page and a user-defined language; v1.3: the word completion list; v1.4: the print preview, the encoding and bookmark
+// menus, the find panel's Bookmark button ("--only14" makes just those).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -25,6 +26,7 @@ namespace HallowNotes
             {
                 Look.IsLight = light; Accent.Hex = Accent.Own; Program.LoadTheme(app);
                 var look = light ? "light" : "dark";
+                if (Only14) { V14(dir, look); continue; }
                 foreach (var wide in new[] { 1280, 900 })
                 {
                     double h = wide == 1280 ? 800 : 620; var tag = look + "-" + wide;
@@ -102,7 +104,9 @@ namespace HallowNotes
                     cv.SuggestMove(1);
                     Save(cw, Path.Combine(dir, "complete-" + look + "-" + wide + ".png"), wide, wide == 900 ? 620 : 520);
                 }
+                V14(dir, look);
             }
+            if (Only14) { app.Shutdown(); return; }
             // one per language (dark)
             Look.IsLight = false; Program.LoadTheme(app);
             foreach (var kv in Sample.ByLanguage)
@@ -122,6 +126,62 @@ namespace HallowNotes
                 Save(w, Path.Combine(dir, "lang-user.png"), 900, 520);
             }
             app.Shutdown();
+        }
+
+        // v1.4: "--snap <folder> --only14" makes just these
+        public static bool Only14;
+        static void V14(string dir, string look)
+        {
+            // the print preview (two pages of code, line numbers, header, colours), wide and narrow
+            foreach (var wide in new[] { 900, 560 })
+            {
+                var w = Seeded(false);
+                var d = new Document(Sample.Cs + Sample.Cs.Replace("Lantern", "Beacon").Replace("Lamp", "Light")) { FilePath = Root + "src\\Program.cs", Lang = Languages.ForFile("x.cs") };
+                var pw = new PrintWindow(w, d, d.Name);
+                Save(pw, Path.Combine(dir, "print-" + look + "-" + wide + ".png"), wide, wide == 900 ? 760 : 520);
+                if (wide == 900) { w.S.PrintColour = false; w.S.PrintLineNumbers = false; pw = new PrintWindow(w, d, d.Name); pw.Go(1); Save(pw, Path.Combine(dir, "print-plain-" + look + "-900.png"), 900, 760); }
+            }
+            // the menus: Encoding (a Cyrillic file), Reopen with encoding / Convert to, one region, Search > Bookmarks
+            var mw = Seeded(false); var md = mw.Active.Doc; md.Encoding = Enc.Win1251;
+            SaveMenu(mw.EncodingItems(), mw, Path.Combine(dir, "menu-encoding-" + look + ".png"));
+            var re = new MenuItem(); MainWindow.FillEncodings(re, Enc.Win1251, e => { });
+            SaveMenu(Take(re), mw, Path.Combine(dir, "menu-reopen-" + look + ".png"));
+            var cy = new MenuItem(); MainWindow.FillEncodings(cy, Enc.Win1251, e => { });
+            var cyr = cy.Items.OfType<MenuItem>().First(x => (string)x.Header == "Cyrillic");
+            SaveMenu(Take(cyr), mw, Path.Combine(dir, "menu-cyrillic-" + look + ".png"));
+            var bv = mw.ActiveView;
+            foreach (var ln in new[] { 9, 10, 19 }) { bv.SetCaret(md.Text.LineStart(ln)); mw.ToggleBookmark(); }
+            var bm = new MenuItem(); mw.FillBookmarks(bm);
+            SaveMenu(Take(bm), mw, Path.Combine(dir, "menu-bookmarks-" + look + ".png"));
+            // the find panel's Bookmark button after marking every line with "lantern", wide and narrow
+            foreach (var wide in new[] { 900, 560 })
+            {
+                var fw = Seeded(false);
+                fw.ShowFind("find"); fw.SetFindOptions("lantern", false, false, false); fw.BookmarkMatches();
+                fw.ActiveView.SetCaret(0); fw.ActiveView.ScrollToLine(0, 0);
+                Save(fw, Path.Combine(dir, "bookmark-matches-" + look + "-" + wide + ".png"), wide, wide == 900 ? 620 : 520);
+            }
+        }
+        static List<object> Take(MenuItem m) { var l = m.Items.Cast<object>().ToList(); m.Items.Clear(); return l; }
+        // a menu drawn open on the window's background: the items go in a menu item whose submenu (the popup's content, taken out of
+        // the popup so no window is opened) is drawn inline
+        static void SaveMenu(IEnumerable<object> items, Window like, string path)
+        {
+            var root = new MenuItem { Header = "menu" };
+            foreach (var i in items) root.Items.Add(i ?? new Separator());
+            var holder = new StackPanel(); holder.Children.Add(root);
+            holder.Measure(new Size(400, 100)); holder.Arrange(new Rect(0, 0, 400, 100)); root.ApplyTemplate();
+            var popup = (System.Windows.Controls.Primitives.Popup)root.Template.FindName("PART_Popup", root);
+            var sub = popup.Child; popup.Child = null;
+            var host = new Border { Background = like.Background, Padding = new Thickness(16), Child = sub };
+            TextElement.SetForeground(host, like.Foreground); TextElement.SetFontFamily(host, like.FontFamily); TextElement.SetFontSize(host, like.FontSize);
+            host.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var sz = host.DesiredSize; host.Arrange(new Rect(sz)); host.UpdateLayout();
+            var bmp = new RenderTargetBitmap((int)Math.Ceiling(sz.Width), (int)Math.Ceiling(sz.Height), 96, 96, PixelFormats.Pbgra32);
+            bmp.Render(host);
+            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(bmp));
+            using (var f = File.Create(path)) enc.Save(f);
+            host.Child = null;
         }
 
         public static MainWindow Seeded(bool minimap)

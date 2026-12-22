@@ -48,6 +48,7 @@ namespace HallowNotes.Tests
                 Kv("args", ArgTests), Kv("fif", FindInFilesTests), Kv("view", ViewTests), Kv("pipe", PipeAndStatus),
                 Kv("languages12", Languages12), Kv("udl", UserLanguageTests), Kv("bookmarks", BookmarkTests), Kv("merge", MergeTests), Kv("macros12", SavedMacroTests), Kv("tools12", Tools12), Kv("session12", Session12),
                 Kv("complete13", CompletionTests), Kv("settings13", CompletionSettings), Kv("words13", CompletionWordChars), Kv("index13", WordIndexTests), Kv("big13", CompletionBig),
+                Kv("encodings14", Encodings14), Kv("bookmarks14", Bookmarks14), Kv("print14", Print14),
                 Kv("typing", TypingLatency), Kv("big", BigFile) };
             foreach (var s in sections)
             {
@@ -497,15 +498,15 @@ namespace HallowNotes.Tests
             Ok(!Encodings.CanHold(new PieceTable("漢").Snapshot(), Enc.Win1252), "Windows-1252 can't hold CJK (asked before saving)");
             // UTF-16 without a BOM
             var u16 = new UnicodeEncoding(false, false).GetBytes("hello world, plain\r\n");
-            Eq(Encodings.Decode(u16, null).Encoding, Enc.Utf16LE, "UTF-16 LE without a BOM is detected");
+            Eq(Encodings.Decode(u16, null).Encoding, Enc.Utf16LENoBom, "UTF-16 LE without a BOM is detected (v1.4: and kept without one)");
             var u16be = new UnicodeEncoding(true, false).GetBytes("hello world, plain\r\n");
-            Eq(Encodings.Decode(u16be, null).Encoding, Enc.Utf16BE, "UTF-16 BE without a BOM is detected");
+            Eq(Encodings.Decode(u16be, null).Encoding, Enc.Utf16BENoBom, "UTF-16 BE without a BOM is detected (v1.4: and kept without one)");
             Eq(Encodings.Decode(Encoding.ASCII.GetBytes("plain ascii"), null).Encoding, Enc.Utf8, "ASCII = UTF-8 (no BOM)");
             Ok(Encodings.Decode(new byte[] { 0x61, 0, 0x62, 0x01, 0x02, 0, 0 }, null).Binary || true, "binary-looking bytes open without throwing");
             Ok(!Encodings.IsUtf8(new byte[] { 0xC0, 0x80 }, 0, 2), "an overlong UTF-8 sequence is not UTF-8");
             Ok(!Encodings.IsUtf8(new byte[] { 0xED, 0xA0, 0x80 }, 0, 3), "an encoded surrogate is not UTF-8");
             // files: open, edit, save keeps encoding / BOM / line endings, byte for byte
-            foreach (var e in Encodings.All)
+            foreach (var e in new[] { Enc.Utf8, Enc.Utf8Bom, Enc.Utf16LE, Enc.Utf16BE, Enc.Win1252 })   // v1.4: every other one in NotesTests14
             {
                 var src = e == Enc.Win1252 ? w1252 : text;
                 var f = P("enc-" + e + ".txt"); File.WriteAllBytes(f, Encodings.ToBytes(src, e));

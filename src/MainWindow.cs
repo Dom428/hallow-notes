@@ -439,7 +439,7 @@ namespace HallowNotes
             var d = t.Doc;
             if (!Encodings.CanHold(d.Text.Snapshot(), d.Encoding))
             {
-                if (SnapMode || MessageBox.Show(this, d.Name + " has characters Windows-1252 can't store - they'd be saved as '?'.\n\nSave as UTF-8 instead?", "Hallow Notes", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes) d.Encoding = Enc.Utf8;
+                if (SnapMode || MessageBox.Show(this, d.Name + " has characters " + Encodings.Name(d.Encoding) + " can't store - they'd be saved as '?'.\n\nSave as UTF-8 instead?", "Hallow Notes", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes) d.Encoding = Enc.Utf8;
             }
             try { d.Save(path); }
             catch (Exception e) { ShowInfo("triangle-exclamation", "Couldn't save " + Path.GetFileName(path) + ": " + Crash.NoPaths(e.Message), null); return false; }
@@ -501,6 +501,7 @@ namespace HallowNotes
             infoBar.Visibility = Visibility.Visible;
         }
         public string InfoText { get { return infoBar.Visibility == Visibility.Visible ? infoText.Text : null; } }
+        public string EncodingText { get { return stEnc.Content as string; } }   // v1.4 (tests)
         public void HideInfo() { infoBar.Visibility = Visibility.Collapsed; }
         public void Msg(string s)
         {
