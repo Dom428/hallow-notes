@@ -1,7 +1,15 @@
-Hallow Notes 1.4 - a fast text and code editor for Windows 11 (part of the Hallow family)
+Hallow Notes 1.5 - a fast text and code editor for Windows 11 (part of the Hallow family)
 
 INSTALL: double-click INSTALL.bat. It copies Hallow Notes to %LOCALAPPDATA%\Programs\Hallow Notes (no admin), adds Start menu and
 Desktop shortcuts and a Windows Settings > Apps entry. Nothing else on your PC is changed.
+
+NEW IN 1.5
+- Code folding: click the arrow beside a block in the gutter (or the ... at its end to open it again). Braces for C-like
+  languages, JSON, CSS, PowerShell; indent for Python, YAML, SQL and the like; tags for XML / HTML; headings for Markdown;
+  sections for INI / TOML. View > Folding: Ctrl+Alt+F / Ctrl+Alt+Shift+F fold / unfold the block, Alt+0 / Alt+Shift+0 all,
+  Alt+1..8 a level. Find, go to line and bookmarks open the fold they land in. Folds are kept in the session.
+- Tabs that move: drag a tab to reorder it, or drag it out of the window to open it in a second window (or right-click the tab).
+  Both windows share the session; closing the second one moves its tabs back.
 
 NEW IN 1.4
 - More encodings: Encoding > Reopen with encoding / Convert to now has UTF-16 and UTF-32 (with or without BOM) and about 30

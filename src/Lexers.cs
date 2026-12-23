@@ -13,6 +13,8 @@ namespace HallowNotes
     public abstract class Lexer
     {
         public abstract int Lex(string s, int state, List<Tok> t);
+        // v1.5: is a line that starts in this state inside something spanning lines (a comment, a string, a code fence)? - folding
+        public virtual bool InSpan(int state) { return state != 0; }
         protected static void Add(List<Tok> t, int s, int e, TK k) { if (t != null && e > s) t.Add(new Tok(s, e - s, k)); }
         protected static bool IsIdStart(char c) { return char.IsLetter(c) || c == '_'; }
         protected static bool IsId(char c) { return char.IsLetterOrDigit(c) || c == '_'; }
@@ -186,6 +188,7 @@ namespace HallowNotes
     // ---- XML / HTML: 0 text, 1 in a tag, 2 comment, 3 CDATA, 4/5 attribute value "..." / '...', 6 <? ?>
     public class XmlLexer : Lexer
     {
+        public override bool InSpan(int state) { return state == 2 || state == 3 || state == 6; }   // a comment, CDATA, <? ?> (a tag over lines folds by its tags)
         public override int Lex(string s, int state, List<Tok> t)
         {
             int n = s.Length, i = 0;
@@ -238,6 +241,7 @@ namespace HallowNotes
     // mode 0 selectors, 1 inside { }, 2 / 3 a comment that started in 0 / 1
     public class CssLexer : Lexer
     {
+        public override bool InSpan(int state) { return (state & 3) >= 2; }   // in a comment (the rest of the state is the block depth)
         static readonly HashSet<string> Words = new HashSet<string> { "important", "inherit", "initial", "unset", "none", "auto" };
         public override int Lex(string s, int state, List<Tok> t)
         {

@@ -23,6 +23,7 @@ namespace HallowNotes
         public Document Doc; public ViewState S1, S2; public DiffView Diff;
         public Border Header, Dot, Under; public TextBlock Title; public Button Close;
         public bool AskedAboutDisk;
+        public Action DirtyHandler;   // v1.5: the window it's in listens to its document (moved when the tab moves)
         public string Name { get { return Diff != null ? "Compare: " + Path.GetFileName(Diff.LeftName) + " / " + Path.GetFileName(Diff.RightName) : Doc.Name; } }
     }
 
@@ -47,7 +48,15 @@ namespace HallowNotes
         FrameworkElement infoIcon;
         readonly TextBlock stPos = new TextBlock(), stMsg = new TextBlock();
         readonly Button stLang = StatusBtn(), stIndent = StatusBtn(), stEnc = StatusBtn(), stEol = StatusBtn(), stZoom = StatusBtn(), stMode = StatusBtn();
-        public readonly Macro Macro = new Macro();
+        public readonly Macro Macro;
+        // v1.5: a tab dragged out of the window opens in a second window. The main window owns the pipe, the session, the backups and
+        // the settings; a second window (Primary set) shares them and its tabs are part of the session. Closing it moves its tabs back.
+        public readonly MainWindow Primary;
+        public readonly List<MainWindow> Others = new List<MainWindow>();
+        public MainWindow Root { get { return Primary ?? this; } }
+        public IEnumerable<MainWindow> AllWindows { get { var r = Root; yield return r; foreach (var w in r.Others.ToList()) yield return w; } }
+        public IEnumerable<Tab> AllTabs { get { return AllWindows.SelectMany(w => w.Tabs.ToList()).ToList(); } }
+        bool closingQuietly;
         readonly Stack<string> closedFiles = new Stack<string>();
         readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
         DispatcherTimer backupTimer, watchTimer, lookTimer, statusSoon, msgTimer;
@@ -55,9 +64,13 @@ namespace HallowNotes
         public bool FindInFilesRunning;
         Menu menu;
 
-        public MainWindow(NotesSettings s, bool snap)
+        public MainWindow(NotesSettings s, bool snap) : this(s, snap, null) { }
+        public MainWindow(NotesSettings s, bool snap, MainWindow primary)
         {
-            Current = this; SnapMode = snap; S = s ?? new NotesSettings(); S.Fix();
+            Primary = primary;
+            if (primary == null) Current = this;
+            SnapMode = snap; S = primary != null ? primary.S : s ?? new NotesSettings(); S.Fix();
+            Macro = primary != null ? primary.Macro : new Macro();
             if (snap || Paths.TestMode) EditorView.Board = new FakeClip();   // tests and snapshots never touch the real clipboard
             Title = "Hallow Notes"; Width = 1180; Height = 760; MinWidth = 560; MinHeight = 360;
             Ui.Prepare(this);
@@ -65,7 +78,7 @@ namespace HallowNotes
             focusedHost = Ed1;
             Build();
             foreach (var h in new[] { Ed1, Ed2 }) Wire(h);
-            ApplySettings();
+            ApplySettingsHere();
             AllowDrop = true;
             Drop += OnDrop;
             DragOver += (o, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
@@ -80,7 +93,7 @@ namespace HallowNotes
         // ================================================================ layout
         // v1.1 (the Hallow Hub look): one calm chrome surface for the menu and the tabs, no lines between the parts, text tabs
         // with the accent underline, three quiet buttons on the right (find, more, settings); menus that don't fit fold into "More"
-        Border topBar; Button moreBtn;
+        Border topBar, tabBar; Button moreBtn;
         void Build()
         {
             var root = new DockPanel { LastChildFill = true };
@@ -108,7 +121,8 @@ namespace HallowNotes
             var tabRow = new DockPanel();
             DockPanel.SetDock(newBtn, Dock.Right); tabRow.Children.Add(newBtn);
             DockPanel.SetDock(listBtn, Dock.Right); tabRow.Children.Add(listBtn); tabRow.Children.Add(tabScroll);
-            var tabBar = new Border { Child = tabRow, Padding = new Thickness(8, 2, 8, 0) };
+            tabBar = new Border { Child = tabRow, Padding = new Thickness(8, 2, 8, 0) };
+            WireTabDrag();   // v1.5: drag to reorder / out to a new window
             Res(tabBar, Border.BackgroundProperty, "Chrome");
             DockPanel.SetDock(tabBar, Dock.Top); root.Children.Add(tabBar);
             // status bar
@@ -180,6 +194,7 @@ namespace HallowNotes
             v.ZoomRequested += () => SetZoom(S.Zoom + v.ZoomDelta * 0.1);
             v.ContextMenu = new ContextMenu();
             v.MenuRequested += e => BuildEditorMenu(v);
+            v.ShowFolds = S.Folding;
         }
         void BuildEditorMenu(EditorView v)
         {
@@ -187,6 +202,15 @@ namespace HallowNotes
             foreach (var m in new[] { Item("Cut", v.Cut, false, "Ctrl+X"), Item("Copy", v.Copy, false, "Ctrl+C"), Item("Paste", v.Paste, false, "Ctrl+V"), null, Item("Select all", v.SelectAll, false, "Ctrl+A"),
                 Item("Toggle comment", v.ToggleComment, false, "Ctrl+Q"), Item("UPPER CASE", () => v.TransformSelections(s => s.ToUpperInvariant()), false, "Ctrl+Shift+U"), Item("lower case", () => v.TransformSelections(s => s.ToLowerInvariant()), false, "Ctrl+U") })
             { if (m == null) cm.Items.Add(new Separator()); else cm.Items.Add(m); }
+            // v1.5: folding, when this file folds
+            if (v.FoldOn)
+            {
+                cm.Items.Add(new Separator());
+                if (v.Document.Folds.IsFolded(v.CaretLine)) cm.Items.Add(Item("Unfold this", () => FoldCmd(v, "unfold"), false, "Ctrl+Alt+Shift+F"));
+                else cm.Items.Add(Item("Fold the block around the caret", () => FoldCmd(v, "fold"), false, "Ctrl+Alt+F"));
+                cm.Items.Add(Item("Fold all", () => FoldCmd(v, "all"), false, "Alt+0"));
+                cm.Items.Add(Item("Unfold all", () => FoldCmd(v, "none"), false, "Alt+Shift+0"));
+            }
         }
 
         public EditorView ActiveView { get { return (Split && focusedHost == Ed2 ? Ed2 : Ed1).View; } }
@@ -203,6 +227,7 @@ namespace HallowNotes
             if (Tabs.Count == 0) NewTab();
             if (Languages.UserErrors.Count > 0) ShowInfo("triangle-exclamation", "A user language file couldn't be read: " + Crash.NoPaths(Languages.UserErrors[0]), null);
             Show();
+            foreach (var o in Others.ToList()) o.ShowSecond();   // v1.5: a second window from the session
             backupTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(S.BackupSeconds) }; backupTimer.Tick += (o, e) => BackupNow(false); backupTimer.Start();
             watchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) }; watchTimer.Tick += (o, e) => { if (IsActive) CheckDisk(); }; watchTimer.Start();
             lookTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) }; lookTimer.Tick += (o, e) => ApplyLook(false); lookTimer.Start();
@@ -228,7 +253,7 @@ namespace HallowNotes
             var d = new Document { Untitled = NextUntitled(), Eol = Encodings.ParseEol(S.NewEol, Eol.CRLF), Encoding = Encodings.Parse(S.NewEncoding, Enc.Utf8), TabSize = S.TabSize, InsertSpaces = S.InsertSpaces };
             return AddTab(d, true);
         }
-        int NextUntitled() { int n = 1; while (Tabs.Any(t => t.Doc != null && t.Doc.FilePath == null && t.Doc.Untitled == n)) n++; return n; }
+        int NextUntitled() { int n = 1; var all = AllTabs; while (all.Any(t => t.Doc != null && t.Doc.FilePath == null && t.Doc.Untitled == n)) n++; return n; }
 
         public Tab AddTab(Document d, bool activate)
         {
@@ -238,11 +263,19 @@ namespace HallowNotes
             var t = new Tab { Doc = d };
             MakeHeader(t);
             Tabs.Add(t); tabStrip.Children.Add(t.Header);
-            d.DirtyChanged += () => { UpdateHeader(t); if (t == Active) UpdateTitle(); WriteStatus(false); };
+            WireTab(t);
             if (activate) Activate(t);
             WriteStatus(false);
             return t;
         }
+        // the window the tab is in follows its document's unsaved state (v1.5: moved to the other window with the tab)
+        void WireTab(Tab t)
+        {
+            if (t.Doc == null || t.Diff != null) return;
+            t.DirtyHandler = () => { UpdateHeader(t); if (t == Active) UpdateTitle(); WriteStatus(false); };
+            t.Doc.DirtyChanged += t.DirtyHandler;
+        }
+        void UnwireTab(Tab t) { if (t.Doc != null && t.DirtyHandler != null) t.Doc.DirtyChanged -= t.DirtyHandler; t.DirtyHandler = null; }
         void MakeHeader(Tab t)
         {
             // v1.1: a text tab - the name, a dot while unsaved, the close button on the open tab and under the mouse, the accent underline
@@ -262,7 +295,7 @@ namespace HallowNotes
             var under = new Border { Height = 2, CornerRadius = new CornerRadius(1), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10, 0, 10, 0), Background = Brushes.Transparent };
             var g = new Grid(); g.Children.Add(sp); g.Children.Add(under);
             var b = new Border { Child = g, Height = 34, Margin = new Thickness(0, 0, 2, 0), CornerRadius = new CornerRadius(6, 6, 0, 0), Cursor = Cursors.Hand, Background = Brushes.Transparent };
-            b.MouseLeftButtonDown += (o, e) => { Activate(t); e.Handled = true; };
+            b.MouseLeftButtonDown += (o, e) => { Activate(t); StartTabDrag(t, e); e.Handled = true; };
             b.MouseUp += (o, e) => { if (e.ChangedButton == MouseButton.Middle) { CloseTab(t, true); e.Handled = true; } };
             b.MouseEnter += (o, e) => UpdateHeader(t);
             b.MouseLeave += (o, e) => UpdateHeader(t);
@@ -271,7 +304,7 @@ namespace HallowNotes
             t.Header = b; t.Title = title; t.Dot = dot; t.Close = close; t.Under = under;
             UpdateHeader(t);
         }
-        void TabMenu(Tab t, ContextMenu cm)
+        public void TabMenu(Tab t, ContextMenu cm)
         {
             cm.Items.Clear();
             cm.Items.Add(Item("Close", () => CloseTab(t, true), false, "Ctrl+W"));
@@ -286,6 +319,10 @@ namespace HallowNotes
             }
             if (Active != null && Active != t && t.Doc != null && Active.Doc != null && t.Diff == null && Active.Diff == null)
             { cm.Items.Add(new Separator()); cm.Items.Add(Item("Compare with " + Active.Doc.Name, () => Compare(Active, t))); }
+            // v1.5: the same as dragging the tab out of the window / onto the other window's tabs
+            cm.Items.Add(new Separator());
+            var nw = Item("Move to a new window", () => TearOff(t, null)); nw.IsEnabled = Tabs.Count > 1; cm.Items.Add(nw);
+            foreach (var w in AllWindows.Where(x => x != this)) { var ww = w; cm.Items.Add(Item(ww == Root ? "Move to the main window" : "Move to the other window", () => MoveTab(t, ww, ww.Tabs.Count))); }
         }
         void UpdateHeader(Tab t)
         {
@@ -354,11 +391,11 @@ namespace HallowNotes
             int i = Tabs.IndexOf(t); if (i < 0) return true;
             if (t.Doc != null && t.Doc.FilePath != null) closedFiles.Push(t.Doc.FilePath);
             DropBackup(t.Doc);
-            Tabs.RemoveAt(i); tabStrip.Children.Remove(t.Header);
+            Tabs.RemoveAt(i); tabStrip.Children.Remove(t.Header); UnwireTab(t);
             if (t == Active)
             {
                 Active = null;
-                if (Tabs.Count == 0 && !exiting) { NewTab(); }
+                if (Tabs.Count == 0 && !exiting) { if (Primary != null) CloseQuietly(); else NewTab(); }   // v1.5: a second window closes with its last tab
                 else if (Tabs.Count > 0) Activate(Tabs[Math.Min(i, Tabs.Count - 1)]);
             }
             SaveSessionSoon(); WriteStatus(false);
@@ -381,6 +418,8 @@ namespace HallowNotes
         public string OpenFile(string path, int line, int col, int selLen)
         {
             try { path = Path.GetFullPath(path); } catch { return "That isn't a file path."; }
+            // v1.5: open in another window already: shown there
+            foreach (var w in AllWindows) if (w != this && w.FindTab(path) != null) { w.BringToFront(); return w.OpenFile(path, line, col, selLen); }
             var t = FindTab(path);
             if (t == null)
             {
@@ -408,7 +447,7 @@ namespace HallowNotes
                 var v = ActiveView; var tx = t.Doc.Text;
                 int ln = Math.Min(tx.LineCount - 1, line - 1); int p = tx.LineStart(ln) + Math.Min(Math.Max(0, col - 1), tx.LineLength(ln));
                 if (selLen > 0) v.Select(p, Math.Min(tx.Length, p + selLen)); else v.SetCaret(p);
-                v.ScrollToLine(Math.Max(0, ln - v.VisibleRows / 3), 0); v.EnsureVisible(v.Caret);
+                v.ShowLine(ln); v.EnsureVisible(v.Caret);
             }
             SaveSessionSoon();
             return null;
@@ -539,19 +578,22 @@ namespace HallowNotes
         }
 
         // ================================================================ settings, look, zoom
-        public void ApplySettings()
+        // v1.5: the settings are shared, so every window takes them
+        public void ApplySettings() { foreach (var w in AllWindows) w.ApplySettingsHere(); }
+        void ApplySettingsHere()
         {
             EditorView.CtrlDNext = S.CtrlDNext;
             EditorView.SuggestWords = S.SuggestWords;
             foreach (var h in new[] { Ed1, Ed2 }) { ApplyView(h.View); }
             UpdateStatus();
         }
-        public List<Document> OpenDocs() { return Tabs.Where(t => t.Diff == null && t.Doc != null).Select(t => t.Doc).ToList(); }
+        public List<Document> OpenDocs() { return AllTabs.Where(t => t.Diff == null && t.Doc != null).Select(t => t.Doc).ToList(); }
         void ApplyView(EditorView v)
         {
             v.Zoom = S.Zoom; v.SetFont(S.FontFamily, S.FontSize);
             v.OtherDocs = OpenDocs;   // v1.3: word completion looks in every open tab
             v.Wrap = S.WordWrap; v.ShowWs = S.ShowWhitespace; v.ShowEol = S.ShowEol; v.LineNumbers = S.LineNumbers; v.HighlightLine = S.HighlightLine;
+            v.ShowFolds = S.Folding;   // v1.5
             bool big = v.Document != null && v.Document.IsLarge;
             foreach (var h in new[] { Ed1, Ed2 }) if (h.View == v) h.MinimapOn = S.Minimap && !big;
             v.Invalidate();
@@ -566,6 +608,7 @@ namespace HallowNotes
         public void SaveSettingsSoon()
         {
             if (SnapMode) return;
+            if (Primary != null) { Primary.SaveSettingsSoon(); return; }
             if (settingsSoon == null) { settingsSoon = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) }; settingsSoon.Tick += (o, e) => { settingsSoon.Stop(); S.Save(); }; }
             settingsSoon.Stop(); settingsSoon.Start();
         }
@@ -576,6 +619,10 @@ namespace HallowNotes
             Accent.Hex = hex; Look.IsLight = light;
             Program.LoadTheme(Application.Current);
             Look.TitleBars();
+            foreach (var w in AllWindows) w.LookChanged();
+        }
+        void LookChanged()
+        {
             foreach (var t in Tabs) UpdateHeader(t);
             foreach (var h in new[] { Ed1, Ed2 }) { h.View.Invalidate(); h.Map.InvalidateVisual(); }
             if (Active != null && Active.Diff != null) { Active.Diff.L.Invalidate(); Active.Diff.R.Invalidate(); }
@@ -587,7 +634,8 @@ namespace HallowNotes
         public void BackupNow(bool sync)
         {
             if (SnapMode) return;
-            foreach (var t in Tabs.ToList())
+            if (Primary != null) { Primary.BackupNow(sync); return; }
+            foreach (var t in AllTabs)   // v1.5: every window's tabs
             {
                 if (t.Diff != null) continue;
                 var d = t.Doc;
@@ -627,17 +675,24 @@ namespace HallowNotes
         public void SaveSessionSoon()
         {
             if (SnapMode) return;
+            if (Primary != null) { Primary.SaveSessionSoon(); return; }
             if (sessionSoon == null) { sessionSoon = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; sessionSoon.Tick += (o, e) => { sessionSoon.Stop(); SaveSession(); }; }
             sessionSoon.Stop(); sessionSoon.Start();
         }
+        void KeepActiveState() { if (Active != null && Active.Diff == null) { Active.S1 = Ed1.View.SaveState(); Active.S2 = Ed2.View.SaveState(); } }
+        Rect Bounds() { return WindowState == System.Windows.WindowState.Normal ? new Rect(Left, Top, ActualWidth > 0 ? ActualWidth : Width, ActualHeight > 0 ? ActualHeight : Height) : RestoreBounds; }
         public SessionData SessionNow()
         {
-            if (Active != null && Active.Diff == null) { Active.S1 = Ed1.View.SaveState(); Active.S2 = Ed2.View.SaveState(); }
+            if (Primary != null) return Primary.SessionNow();
+            foreach (var w in AllWindows) w.KeepActiveState();
             var sd = new SessionData { Split = Split };
-            var rb = WindowState == System.Windows.WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+            var rb = Bounds();
             if (!rb.IsEmpty && rb.Width > 0) { sd.Left = rb.Left; sd.Top = rb.Top; sd.Width = rb.Width; sd.Height = rb.Height; }
             sd.Maximized = WindowState == System.Windows.WindowState.Maximized;
-            foreach (var t in Tabs)
+            // v1.5: a second window's tabs are in the session too (Window = 1), and it comes back where it was
+            var other = Others.FirstOrDefault();
+            if (other != null) { var ob = other.Bounds(); if (!ob.IsEmpty && ob.Width > 0) sd.Window2 = new[] { ob.Left, ob.Top, ob.Width, ob.Height }; }
+            foreach (var t in AllTabs)
             {
                 if (t.Diff != null) continue;
                 var d = t.Doc;
@@ -647,6 +702,8 @@ namespace HallowNotes
                     TabSize = d.TabSize, InsertSpaces = d.InsertSpaces, Dirty = d.IsDirty, Backup = d.IsDirty ? d.BackupName : null, DiskTicks = d.DiskTime.Ticks, DiskSize = d.DiskSize };
                 if (st != null && st.Sels.Count > 0) { ts.Caret = st.Sels[st.Sels.Count - 1].Caret; ts.Anchor = st.Sels[st.Sels.Count - 1].Anchor; ts.Top = st.Top; ts.ScrollX = st.H; }
                 if (d.Bookmarks.Count > 0) ts.Bookmarks = new List<int>(d.Bookmarks);
+                if (d.Folds.Folded.Count > 0) ts.Folds = new List<int>(d.Folds.Folded);   // v1.5
+                if (!Tabs.Contains(t)) ts.Window = 1;
                 if (t == Active) sd.Active = sd.Tabs.Count;
                 sd.Tabs.Add(ts);
             }
@@ -661,7 +718,7 @@ namespace HallowNotes
         {
             var sd = SessionData.Load();
             var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            Tab activeTab = null;
+            Tab activeTab = null; var second = new List<Tab>();
             if (sd != null)
             {
                 for (int i = 0; i < sd.Tabs.Count; i++)
@@ -695,6 +752,8 @@ namespace HallowNotes
                     int c = Math.Min(ts.Caret, d.Text.Length), a = Math.Min(ts.Anchor, d.Text.Length);
                     t.S1 = new ViewState { Sels = new List<Sel> { new Sel(a, c) }, Top = Math.Min(ts.Top, d.Text.LineCount - 1), H = Math.Max(0, ts.ScrollX) };
                     if (ts.Bookmarks != null) d.SetBookmarks(ts.Bookmarks);
+                    if (ts.Folds != null) d.Folds.SetFolded(ts.Folds);   // v1.5
+                    if (ts.Window == 1) second.Add(t);
                     if (i == sd.Active) activeTab = t;
                 }
                 if (sd.Split) SetSplit(true);
@@ -714,23 +773,33 @@ namespace HallowNotes
                     }
             }
             catch { }
-            if (Tabs.Count > 0) Activate(activeTab ?? Tabs[0]);
+            if (Tabs.Count > 0) Activate(activeTab != null && !second.Contains(activeTab) ? activeTab : Tabs.FirstOrDefault(x => !second.Contains(x)) ?? Tabs[0]);
+            // v1.5: the second window's tabs go back into a second window
+            if (second.Count > 0 && second.Count < Tabs.Count)
+            {
+                var w2 = NewWindow(sd != null ? sd.Window2 : null);
+                foreach (var t in second) MoveTab(t, w2, w2.Tabs.Count);
+            }
         }
 
         void OnClosing(object o, System.ComponentModel.CancelEventArgs e)
         {
+            if (Primary != null) { OnSecondClosing(); return; }
             if (exiting) return;
             if (!S.RestoreSession)
             {
-                foreach (var t in Tabs.ToList()) if (t.Diff == null && t.Doc.IsDirty) { Activate(t); if (!CloseTab(t, true)) { e.Cancel = true; return; } }
+                foreach (var w in AllWindows.ToList())
+                    foreach (var t in w.Tabs.ToList()) if (t.Diff == null && t.Doc.IsDirty) { w.Activate(t); if (!w.CloseTab(t, true)) { e.Cancel = true; return; } }
             }
             Quit();
         }
         public void Quit()
         {
+            if (Primary != null) { Primary.Quit(); return; }
             if (exiting) return;
             exiting = true;
             try { if (S.RestoreSession) BackupNow(true); else SaveSession(); S.Save(); } catch { }
+            foreach (var w in Others.ToList()) w.CloseQuietly();   // v1.5: their tabs are in the session already
             Family.Stopping = true;
             try { WriteStatusNow(false); } catch { }
             foreach (var tm in new[] { backupTimer, watchTimer, lookTimer, statusSoon, msgTimer, sessionSoon, settingsSoon }) if (tm != null) tm.Stop();

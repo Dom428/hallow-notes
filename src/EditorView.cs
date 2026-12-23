@@ -93,6 +93,7 @@ namespace HallowNotes
         public double Zoom = 1;
         int topLine, topSub; double hOff; double widest;
         public bool Wrap, ShowWs, ShowEol, LineNumbers = true, HighlightLine = true, ReadOnly, Overwrite;
+        public bool ShowFolds = true;      // v1.5: code folding (the setting; never in compare views, which set LineNo)
         public ScrollBar VBar, HBar;
         public Regex Highlight;            // "mark all" for the find box
         public Func<int, Brush> LineBack;  // diff colours
@@ -108,6 +109,8 @@ namespace HallowNotes
         public int RenderCount; public double LastRenderMs;
 
         class Row { public int Line, Sub, Start, End, LineStart; public string Text; public bool Last; }
+        readonly List<KeyValuePair<Rect, int>> foldPills = new List<KeyValuePair<Rect, int>>();   // v1.5: the "..." of folded lines on screen
+        public int FoldPillCount { get { return foldPills.Count; } }
 
         public EditorView()
         {
@@ -157,14 +160,14 @@ namespace HallowNotes
             get { return doc; }
             set
             {
-                if (doc != null) doc.Changed -= OnDocChanged;
+                if (doc != null) { doc.Changed -= OnDocChanged; doc.Folds.Changed -= OnFoldsChanged; }
                 doc = value ?? new Document();
-                doc.Changed += OnDocChanged;
+                doc.Changed += OnDocChanged; doc.Folds.Changed += OnFoldsChanged;
                 Sels = new List<Sel> { new Sel(0, 0) }; topLine = topSub = 0; hOff = 0; widest = 0; rectMode = false; suggest = null;
                 Invalidate(); FireCaret();
             }
         }
-        public void Detach() { if (doc != null) doc.Changed -= OnDocChanged; }
+        public void Detach() { if (doc != null) { doc.Changed -= OnDocChanged; doc.Folds.Changed -= OnFoldsChanged; } }
         public ViewState SaveState() { return new ViewState { Sels = Sels.Select(s => s.Copy()).ToList(), Top = topLine, TopSub = topSub, H = hOff }; }
         public void LoadState(ViewState v)
         {
@@ -200,6 +203,67 @@ namespace HallowNotes
         public int CaretLine { get { return doc.Text.LineOf(Caret); } }
         public int CaretCol { get { int ls = doc.Text.LineStart(CaretLine); return Caret - ls; } }
         public int TopLine { get { return topLine; } }
+
+        // ---- v1.5: code folding. Every walk over lines goes through Map (logical line <-> screen line)
+        public bool FoldOn { get { return ShowFolds && LineNo == null && doc.Folds.Enabled; } }
+        LineMap idMap;
+        public LineMap Map
+        {
+            get
+            {
+                if (FoldOn) return doc.Folds.Map;
+                if (idMap == null || idMap.LineCount != Math.Max(1, doc.Text.LineCount)) idMap = LineMap.Identity(doc.Text.LineCount);
+                return idMap;
+            }
+        }
+        public int TopVisible { get { return Map.ToVisible(topLine); } }
+        public void ScrollToVisible(int visible) { ScrollToLine(Map.ToLine(Math.Max(0, visible)), 0); }
+        // scrolls so the line is a third of the way down (go to line, find, bookmarks)
+        public void ShowLine(int line) { ScrollToVisible(Map.ToVisible(Math.Max(0, Math.Min(doc.Text.LineCount - 1, line))) - VisibleRows / 3); }
+        void OnFoldsChanged()
+        {
+            // a caret that a fold now hides goes to the end of the fold's header line
+            if (FoldOn)
+            {
+                var m = Map; bool moved = false;
+                foreach (var s in Sels)
+                {
+                    int ln = doc.Text.LineOf(s.Caret); if (!m.IsHidden(ln)) continue;
+                    int p = doc.Text.LineEnd(m.Shown(ln)); s.Caret = p; s.WantX = -1;
+                    if (m.IsHidden(doc.Text.LineOf(s.Anchor)) || s.Anchor > p) s.Anchor = p;
+                    moved = true;
+                }
+                if (moved) { Normalize(); FindBracket(); FireCaret(); }
+                if (m.IsHidden(topLine)) { topLine = m.Shown(topLine); topSub = 0; }
+            }
+            Invalidate(); var h = Scrolled; if (h != null) h();
+        }
+        public bool ToggleFold(int line) { return FoldOn && doc.Folds.Toggle(line); }
+        // Ctrl+Alt+F: the innermost open range around the caret; again folds the next one out
+        public bool FoldCurrent()
+        {
+            if (!FoldOn) return false;
+            int ln = CaretLine; FoldRange? best = null;
+            foreach (var r in doc.Folds.All()) if (r.Header <= ln && ln <= r.End && !doc.Folds.IsFolded(r.Header) && (best == null || r.Header > best.Value.Header)) best = r;
+            if (best == null) return false;
+            return doc.Folds.Fold(best.Value.Header);
+        }
+        // Ctrl+Alt+Shift+F: the fold on the caret's line
+        public bool UnfoldCurrent() { return FoldOn && doc.Folds.Unfold(CaretLine); }
+        public int FoldAll() { return FoldOn ? doc.Folds.FoldAll() : 0; }
+        public int UnfoldAll() { return FoldOn ? doc.Folds.UnfoldAll() : 0; }
+        public int FoldLevel(int level, bool fold) { return FoldOn ? doc.Folds.FoldLevel(level, fold) : 0; }
+        // a position a fold hides, moved to the nearest visible place in the direction of travel (Left / Right / word moves)
+        int SkipHidden(int np, int from)
+        {
+            if (!FoldOn) return np;
+            var m = Map; int ln = doc.Text.LineOf(np); if (!m.IsHidden(ln)) return np;
+            int hdr = m.Shown(ln);
+            if (np > from) { int nl = m.NextVisible(hdr); return nl >= 0 ? doc.Text.LineStart(nl) : doc.Text.LineEnd(hdr); }
+            return doc.Text.LineEnd(hdr);
+        }
+        // the end of a line, or of the fold it heads when that's folded (selecting a folded line takes the whole block)
+        int LineEndBlock(int line) { return doc.Text.LineEndFull(FoldOn ? Map.BlockEnd(line) : line); }
 
         // ---- carets and selections
         public object SelSnapshot() { return Sels.Select(s => new[] { s.Anchor, s.Caret }).ToArray(); }
@@ -237,6 +301,8 @@ namespace HallowNotes
         public void AddCaret(int pos) { Sels.Add(new Sel(pos, pos)); Clamp(); Normalize(); AfterMove(true); }
         public void AddSelection(int anchor, int caret) { Sels.Add(new Sel(anchor, caret)); Clamp(); Normalize(); AfterMove(true); }
         public void SelectAll() { Select(0, doc.Text.Length); }
+        // v1.5: what a click in the line-number gutter selects (a folded line takes its hidden lines with it)
+        public void SelectLines(int from, int to) { Select(doc.Text.LineStart(from), LineEndBlock(Math.Max(from, to))); }
         public string SelectedText
         {
             get { return string.Join(doc.EolText, Ordered().Where(s => !s.Empty).Select(s => doc.Text.GetText(s.Start, s.End - s.Start))); }
@@ -257,8 +323,10 @@ namespace HallowNotes
             rectMode = true; rectAnchorLine = line1; rectAnchorCol = col1;
             var list = new List<Sel>();
             int a = Math.Min(line1, line2), b = Math.Max(line1, line2);
+            var map = Map;
             for (int ln = a; ln <= b; ln++)
             {
+                if (map.IsHidden(ln) && ln != line1 && ln != line2) continue;   // v1.5: not inside folded lines
                 var t = doc.Text.LineText(ln); int ls = doc.Text.LineStart(ln);
                 list.Add(new Sel(ls + IdxAtCell(t, 0, col1), ls + IdxAtCell(t, 0, col2)));
             }
@@ -305,7 +373,8 @@ namespace HallowNotes
         // ---- wrapping
         double TextLeft { get { return GutterWidth + 6; } }
         double TextWidth { get { return Math.Max(cellW * 4, ActualWidth - TextLeft - 4); } }
-        public double GutterWidth
+        public double GutterWidth { get { return NumbersWidth + FoldWidth; } }
+        double NumbersWidth
         {
             get
             {
@@ -314,6 +383,8 @@ namespace HallowNotes
                 return Math.Ceiling((digits + 2) * cellW);
             }
         }
+        // v1.5: the fold markers' column, right of the line numbers
+        double FoldWidth { get { return FoldOn ? Math.Ceiling(Math.Max(12, cellW * 1.8)) : 0; } }
         int WrapCols { get { return Math.Max(8, (int)(TextWidth / cellW) - 1); } }
         bool Wrapping { get { return Wrap && !doc.IsLarge; } }
         public List<int> WrapStarts(string t)
@@ -342,25 +413,31 @@ namespace HallowNotes
         public void ScrollToLine(int line, int sub)
         {
             topLine = Math.Max(0, Math.Min(doc.Text.LineCount - 1, line)); topSub = Math.Max(0, sub);
+            int shown = Map.Shown(topLine); if (shown != topLine) { topLine = shown; topSub = 0; }   // v1.5: never a folded line
             if (topSub > 0 && topSub >= SubCount(topLine)) topSub = 0;
             Invalidate(); var h = Scrolled; if (h != null) h();
         }
         public void ScrollRows(int n)
         {
-            if (!Wrapping) { ScrollToLine(topLine + n, 0); return; }
+            var m = Map;
+            if (!Wrapping) { ScrollToLine(m.ToLine(m.ToVisible(topLine) + n), 0); return; }
             int line = topLine, sub = topSub;
-            while (n > 0) { int c = SubCount(line); if (sub + 1 < c) sub++; else if (line + 1 < doc.Text.LineCount) { line++; sub = 0; } else break; n--; }
-            while (n < 0) { if (sub > 0) sub--; else if (line > 0) { line--; sub = SubCount(line) - 1; } else break; n++; }
+            while (n > 0) { int c = SubCount(line); if (sub + 1 < c) sub++; else { int nl = m.NextVisible(line); if (nl < 0) break; line = nl; sub = 0; } n--; }
+            while (n < 0) { if (sub > 0) sub--; else { int pl = m.PrevVisible(line); if (pl < 0) break; line = pl; sub = SubCount(line) - 1; } n++; }
             ScrollToLine(line, sub);
         }
         public double HOffset { get { return hOff; } set { hOff = Math.Max(0, value); Invalidate(); } }
         public void EnsureVisible(int pos)
         {
-            if (ActualHeight <= 0) { topLine = Math.Max(0, doc.Text.LineOf(pos) - 3); topSub = 0; return; }
+            // v1.5: a place inside folded lines opens those folds first (go to line, find, bookmarks, undo...)
+            if (FoldOn) doc.Folds.Reveal(doc.Text.LineOf(pos));
+            var m = Map;
+            if (ActualHeight <= 0) { topLine = m.ToLine(Math.Max(0, m.ToVisible(doc.Text.LineOf(pos)) - 3)); topSub = 0; return; }
             int ln = doc.Text.LineOf(pos); int ls = doc.Text.LineStart(ln);
             var t = LineTextCapped(ln); var ws = WrapStarts(t);
             int sub = 0; for (int k = 1; k < ws.Count; k++) if (pos - ls >= ws[k]) sub = k;
             int vis = VisibleRows;
+            if (m.IsHidden(topLine)) { topLine = m.Shown(topLine); topSub = 0; }
             if (ln < topLine || (ln == topLine && sub < topSub)) { topLine = ln; topSub = sub; }
             else
             {
@@ -370,14 +447,14 @@ namespace HallowNotes
                 {
                     if (line == ln && s == sub) { found = true; break; }
                     int c = line == ln ? ws.Count : SubCount(line);
-                    if (s + 1 < c) s++; else { line++; s = 0; if (line >= doc.Text.LineCount) break; }
+                    if (s + 1 < c) s++; else { line = m.NextVisible(line); s = 0; if (line < 0) break; }
                     count++;
                 }
                 if (!found || count >= vis - 1)
                 {
                     // put it on the last fully visible row
                     line = ln; s = sub; int back = Math.Max(0, vis - 2);
-                    while (back > 0) { if (s > 0) s--; else if (line > 0) { line--; s = SubCount(line) - 1; } else break; back--; }
+                    while (back > 0) { if (s > 0) s--; else { int pl = m.PrevVisible(line); if (pl < 0) break; line = pl; s = SubCount(line) - 1; } back--; }
                     topLine = line; topSub = s;
                 }
             }
@@ -402,10 +479,11 @@ namespace HallowNotes
         {
             if (VBar != null)
             {
-                int max = Math.Max(0, doc.Text.LineCount - 1);
+                var m = Map; int vc = m.VisibleCount;   // v1.5: screen lines (folded ones don't count)
+                int max = Math.Max(0, vc - 1);
                 VBar.Minimum = 0; VBar.Maximum = max; VBar.ViewportSize = VisibleRows; VBar.LargeChange = Math.Max(1, VisibleRows - 1); VBar.SmallChange = 1;
-                VBar.Value = topLine;
-                VBar.Visibility = doc.Text.LineCount > VisibleRows - 1 || topLine > 0 ? Visibility.Visible : Visibility.Collapsed;
+                VBar.Value = m.ToVisible(topLine);
+                VBar.Visibility = vc > VisibleRows - 1 || topLine > 0 ? Visibility.Visible : Visibility.Collapsed;
             }
             if (HBar != null)
             {
@@ -483,13 +561,14 @@ namespace HallowNotes
                 dc.Pop();
                 // gutter
                 dc.DrawRectangle(EdColors.Gutter, null, new Rect(0, 0, gw, H));
+                double nw = NumbersWidth;
                 if (LineNumbers)
                     for (int r = 0; r < rows.Count; r++)
                     {
                         var row = rows[r]; if (row.Sub != 0) continue;
                         string num = LineNo != null ? LineNo(row.Line) : (row.Line + 1).ToString(CultureInfo.InvariantCulture);
                         if (string.IsNullOrEmpty(num)) continue;
-                        double x = gw - cellW * (num.Length + 1);
+                        double x = nw - cellW * (num.Length + 1);
                         DrawPlain(dc, num, x, r * lineH + baseline, row.Line == caretLine && LineNo == null ? EdColors.GutterCur : EdColors.GutterText, ppd);
                     }
                 // v1.2: bookmarks - a small accent pill at the gutter's left edge
@@ -497,6 +576,26 @@ namespace HallowNotes
                     for (int r = 0; r < rows.Count; r++)
                         if (rows[r].Sub == 0 && doc.HasBookmark(rows[r].Line))
                             dc.DrawRoundedRectangle(EdColors.Bookmark, null, new Rect(2, r * lineH + 2, 4, Math.Max(4, lineH - 4)), 2, 2);
+                // v1.5: fold markers - a quiet chevron (down = open, right = folded) on every line that starts a fold
+                if (FoldOn)
+                {
+                    double fw = FoldWidth, cx = Math.Round(nw + fw / 2 - 1) + 0.5, a = Math.Max(2.5, Math.Min(4, lineH * 0.2));
+                    var open = new Pen(EdColors.GutterText, 1.3); var shut = new Pen(EdColors.GutterCur, 1.5);
+                    open.Freeze(); shut.Freeze();
+                    for (int r = 0; r < rows.Count; r++)
+                    {
+                        var row = rows[r]; if (row.Sub != 0 || !doc.Folds.IsHeader(row.Line)) continue;
+                        double cy = Math.Round(r * lineH + lineH / 2) + 0.5;
+                        var g = new StreamGeometry();
+                        using (var ctx = g.Open())
+                        {
+                            if (doc.Folds.IsFolded(row.Line)) { ctx.BeginFigure(new Point(cx - a / 2, cy - a), false, false); ctx.LineTo(new Point(cx + a / 2, cy), true, true); ctx.LineTo(new Point(cx - a / 2, cy + a), true, true); }
+                            else { ctx.BeginFigure(new Point(cx - a, cy - a / 2), false, false); ctx.LineTo(new Point(cx, cy + a / 2), true, true); ctx.LineTo(new Point(cx + a, cy - a / 2), true, true); }
+                        }
+                        g.Freeze();
+                        dc.DrawGeometry(null, doc.Folds.IsFolded(row.Line) ? shut : open, g);
+                    }
+                }
             }
             RenderCarets();
             RenderPopup();
@@ -507,10 +606,12 @@ namespace HallowNotes
 
         void BuildRows(double H)
         {
-            rows.Clear();
+            rows.Clear(); foldPills.Clear();
             int need = (int)Math.Ceiling(H / lineH) + 1;
+            var m = Map;
+            if (m.IsHidden(topLine)) { topLine = m.Shown(topLine); topSub = 0; }
             int line = topLine, sub = topSub, lc = doc.Text.LineCount;
-            while (rows.Count < need && line < lc)
+            while (rows.Count < need && line >= 0 && line < lc)
             {
                 var t = LineTextCapped(line); int ls = doc.Text.LineStart(line);
                 var ws = WrapStarts(t);
@@ -519,7 +620,7 @@ namespace HallowNotes
                     int st = ws[k], en = k + 1 < ws.Count ? ws[k + 1] : t.Length;
                     rows.Add(new Row { Line = line, Sub = k, Start = st, End = en, LineStart = ls, Text = t, Last = k == ws.Count - 1 });
                 }
-                line++; sub = 0;
+                line = m.NextVisible(line); sub = 0;
             }
             foreach (var r in rows) { double w = Cells(r.Text, r.Start, r.End) * cellW; if (w > widest) widest = w; }
         }
@@ -592,6 +693,17 @@ namespace HallowNotes
                 col += w;
             }
             flush();
+            // v1.5: a folded line ends with a quiet "..." (a click opens it)
+            if (row.Last && FoldOn && doc.Folds.IsFolded(row.Line) && Map.IsHidden(row.Line + 1))
+            {
+                double x = left + Cells(t, row.Start, row.End) * cellW - hOff + Math.Round(cellW * 0.8);
+                var ft = new FormattedText("...", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, tf, fontSize * 0.9, EdColors.GutterCur, ppd);
+                var pill = new Rect(Math.Round(x) + 0.5, Math.Round(y + 2) + 0.5, Math.Ceiling(ft.WidthIncludingTrailingWhitespace + cellW), lineH - 5);
+                dc.DrawRoundedRectangle(EdColors.Ruler, new Pen(EdColors.Ws, 1), pill, 4, 4);
+                dc.DrawText(ft, new Point(pill.X + (pill.Width - ft.WidthIncludingTrailingWhitespace) / 2, y + (lineH - ft.Height) / 2 - 1));
+                foldPills.Add(new KeyValuePair<Rect, int>(pill, row.Line));
+                return;   // no line-end mark on a folded line (the end shown is the fold's)
+            }
             if (ShowEol && row.Last && row.Line < doc.Text.LineCount - 1)
             {
                 int le = row.LineStart + t.Length;
@@ -643,16 +755,17 @@ namespace HallowNotes
             int r = (int)Math.Floor(pt.Y / lineH);
             cell = (int)Math.Round((pt.X - TextLeft + hOff) / cellW); if (cell < 0) cell = 0;
             if (rows.Count == 0) { line = 0; return 0; }
+            var m = Map;   // v1.5: rows above / below the screen count screen lines
             if (r < 0)
             {
-                int l0 = Math.Max(0, topLine + r); line = l0;
+                int l0 = m.ToLine(Math.Max(0, m.ToVisible(topLine) + r)); line = l0;
                 var t0 = LineTextCapped(l0); return doc.Text.LineStart(l0) + IdxAtCell(t0, 0, cell);
             }
             if (r >= rows.Count)
             {
                 var lastRow = rows[rows.Count - 1];
                 int extra = r - rows.Count + 1;
-                int l1 = Math.Min(doc.Text.LineCount - 1, lastRow.Line + (lastRow.Last ? extra : 0)); line = l1;
+                int l1 = lastRow.Last ? m.ToLine(m.ToVisible(lastRow.Line) + extra) : lastRow.Line; line = l1;
                 if (l1 == lastRow.Line && !lastRow.Last) { return lastRow.LineStart + IdxInRow(lastRow, cell); }
                 var t1 = LineTextCapped(l1); return doc.Text.LineStart(l1) + IdxAtCell(t1, 0, cell);
             }
@@ -1143,8 +1256,9 @@ namespace HallowNotes
             double x = s.WantX >= 0 ? s.WantX : Cells(t, ws[sub], s.Caret - ls);
             s.WantX = x;
             int tl = line, tsub = sub + dir; string tt = t; List<int> tws = ws;
-            if (tsub < 0) { if (line == 0) return 0; tl = line - 1; tt = LineTextCapped(tl); tws = WrapStarts(tt); tsub = tws.Count - 1; }
-            else if (tsub >= ws.Count) { if (line >= doc.Text.LineCount - 1) return doc.Text.Length; tl = line + 1; tt = LineTextCapped(tl); tws = WrapStarts(tt); tsub = 0; }
+            var m = Map;   // v1.5: up / down step over folded lines
+            if (tsub < 0) { int pl = m.PrevVisible(line); if (pl < 0) return 0; tl = pl; tt = LineTextCapped(tl); tws = WrapStarts(tt); tsub = tws.Count - 1; }
+            else if (tsub >= ws.Count) { int nl = m.NextVisible(line); if (nl < 0) return doc.Text.LineEnd(line); tl = nl; tt = LineTextCapped(tl); tws = WrapStarts(tt); tsub = 0; }
             int st = tws[tsub], en = tsub + 1 < tws.Count ? tws[tsub + 1] : tt.Length;
             var row = new Row { Text = tt, Start = st, End = en, Last = tsub == tws.Count - 1 };
             int idx = IdxInRow(row, (int)Math.Round(x));
@@ -1221,7 +1335,7 @@ namespace HallowNotes
                 // grow a column selection
                 if (!rectMode) { rectAnchorLine = doc.Text.LineOf(Primary.Anchor); rectAnchorCol = ColumnCells(Primary.Anchor); }
                 int cl = doc.Text.LineOf(Primary.Caret), cc = ColumnCells(Primary.Caret);
-                if (key == Key.Up) cl = Math.Max(0, cl - 1); else if (key == Key.Down) cl = Math.Min(doc.Text.LineCount - 1, cl + 1); else if (key == Key.Left) cc = Math.Max(0, cc - 1); else cc++;
+                if (key == Key.Up) cl = Math.Max(0, Map.PrevVisible(cl)); else if (key == Key.Down) { int nl = Map.NextVisible(cl); if (nl >= 0) cl = nl; } else if (key == Key.Left) cc = Math.Max(0, cc - 1); else cc++;
                 ColumnSelect(rectAnchorLine, rectAnchorCol, cl, cc);
                 if (Recorder != null) Recorder(new MacroStep { Key = key, Mods = mods });
                 return true;
@@ -1229,12 +1343,12 @@ namespace HallowNotes
             switch (key)
             {
                 case Key.Left:
-                    if (ctrl) Move(s => WordLeft(s.Caret), shift, false);
-                    else Move(s => !shift && !s.Empty ? s.Start : Left1(s.Caret), shift, false);
+                    if (ctrl) Move(s => SkipHidden(WordLeft(s.Caret), s.Caret), shift, false);
+                    else Move(s => !shift && !s.Empty ? s.Start : SkipHidden(Left1(s.Caret), s.Caret), shift, false);
                     break;
                 case Key.Right:
-                    if (ctrl) Move(s => WordRight(s.Caret), shift, false);
-                    else Move(s => !shift && !s.Empty ? s.End : Right1(s.Caret), shift, false);
+                    if (ctrl) Move(s => SkipHidden(WordRight(s.Caret), s.Caret), shift, false);
+                    else Move(s => !shift && !s.Empty ? s.End : SkipHidden(Right1(s.Caret), s.Caret), shift, false);
                     break;
                 case Key.Up:
                     if (ctrl && alt) { AddCaretVertical(-1); break; }
@@ -1421,9 +1535,16 @@ namespace HallowNotes
             var mods = Keyboard.Modifiers;
             bool ctrl = (mods & ModifierKeys.Control) != 0, shift = (mods & ModifierKeys.Shift) != 0, alt = (mods & ModifierKeys.Alt) != 0;
             dragRect = dragWord = dragLine = dragGutter = false;
+            // v1.5: the fold markers' column folds / unfolds; the "..." after a folded line opens it
+            if (FoldOn && pt.X >= NumbersWidth && pt.X < GutterWidth && !shift && !alt)
+            {
+                int r = (int)Math.Floor(pt.Y / lineH);
+                if (r >= 0 && r < rows.Count && doc.Folds.IsHeader(rows[r].Line)) { ToggleFold(rows[r].Line); return; }
+            }
+            foreach (var fp in foldPills) if (fp.Key.Contains(pt)) { doc.Folds.Unfold(fp.Value); return; }
             if (pt.X < GutterWidth)
             {
-                int a = doc.Text.LineStart(line), b = doc.Text.LineEndFull(line);
+                int a = doc.Text.LineStart(line), b = LineEndBlock(line);
                 if (shift) { Primary.Caret = b; Normalize(); } else Sels = new List<Sel> { new Sel(a, b) };
                 dragGutter = true; dragOrigin = a; dragOriginEnd = b; dragSel = Primary;
             }
@@ -1440,7 +1561,7 @@ namespace HallowNotes
             }
             else if (e.ClickCount >= 3)
             {
-                int a = doc.Text.LineStart(line), b = doc.Text.LineEndFull(line);
+                int a = doc.Text.LineStart(line), b = LineEndBlock(line);
                 Sels = new List<Sel> { new Sel(a, b) }; dragLine = true; dragOrigin = a; dragOriginEnd = b; dragSel = Primary;
             }
             else if (ctrl) { Sels.Add(new Sel(pos, pos)); dragSel = Primary; dragOrigin = pos; }
@@ -1473,7 +1594,7 @@ namespace HallowNotes
             if (dragRect) { ColumnSelect(rectAnchorLine, rectAnchorCol, line, cell); return; }
             if (dragSel == null) return;
             if (dragWord) { int a, b; WordAt(pos, out a, out b); if (pos < dragOrigin) { dragSel.Anchor = dragOriginEnd; dragSel.Caret = a; } else { dragSel.Anchor = dragOrigin; dragSel.Caret = Math.Max(b, dragOriginEnd); } }
-            else if (dragLine || dragGutter) { int a = doc.Text.LineStart(line), b = doc.Text.LineEndFull(line); if (a < dragOrigin) { dragSel.Anchor = dragOriginEnd; dragSel.Caret = a; } else { dragSel.Anchor = dragOrigin; dragSel.Caret = b; } }
+            else if (dragLine || dragGutter) { int a = doc.Text.LineStart(line), b = LineEndBlock(line); if (a < dragOrigin) { dragSel.Anchor = dragOriginEnd; dragSel.Caret = a; } else { dragSel.Anchor = dragOrigin; dragSel.Caret = b; } }
             else dragSel.Caret = pos;
             EnsureVisible(dragSel.Caret); Invalidate(); FireCaret();
         }

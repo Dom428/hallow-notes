@@ -30,6 +30,7 @@ namespace HallowNotes
         public bool InsertSpaces = true;
         public Language Lang;
         public readonly LexCache Lex;
+        public readonly Folding Folds;           // v1.5: code folding (the folded ranges and the visible-line map)
         public DateTime DiskTime; public long DiskSize;   // what the file had when we last read or wrote it
         public string BackupName;                // file name in the backup folder (unsaved tabs)
         public int BackedUpVersion = -1; public DateTime LastBackup;
@@ -50,8 +51,8 @@ namespace HallowNotes
         public Document(string text) : this(new PieceTable(text)) { }
         public Document(PieceTable t)
         {
-            Text = t; Lex = new LexCache(this); Lang = Languages.Plain;
-            Text.Changed += c => { Lex.OnChange(c); ShiftBookmarks(c); var h = Changed; if (h != null) h(c); CheckDirty(); };
+            Text = t; Lex = new LexCache(this); Folds = new Folding(this); Lang = Languages.Plain;
+            Text.Changed += c => { Lex.OnChange(c); ShiftBookmarks(c); Folds.OnChange(c); var h = Changed; if (h != null) h(c); CheckDirty(); };
         }
 
         // ---- v1.2: bookmarks (line numbers, sorted; they move with the text when lines are added or removed above them)
@@ -216,7 +217,7 @@ namespace HallowNotes
             Text.Reset(l.Buffer);
             Encoding = l.Encoding; Eol = l.Eol; CrOnly = l.CrOnly; Binary = l.Binary;
             undo.Clear(); redo.Clear(); savePoint = Clean;
-            Lex.Reset(); Stamp(); FixBookmarks();
+            Lex.Reset(); Folds.Reset(); Stamp(); FixBookmarks();
             var h = Changed; if (h != null) h(new ChangeInfo { Pos = 0, InsertedLen = Text.Length, LinesInserted = Text.LineCount - 1 });
             wasDirty = true; CheckDirty();   // always tells the tab (it's clean now)
         }

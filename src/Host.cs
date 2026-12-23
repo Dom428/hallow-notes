@@ -25,7 +25,7 @@ namespace HallowNotes
             SetColumn(V, 2); Children.Add(V);
             SetRow(H, 1); Children.Add(H);
             View.VBar = V; View.HBar = H;
-            V.Scroll += (s, e) => View.ScrollToLine((int)Math.Round(V.Value), 0);
+            V.Scroll += (s, e) => View.ScrollToVisible((int)Math.Round(V.Value));   // v1.5: the bar counts screen lines (folds)
             H.Scroll += (s, e) => View.HOffset = H.Value;
             View.Rendered += () => { if (mapCol.Width.Value > 0) Map.InvalidateVisual(); };
         }
@@ -41,12 +41,13 @@ namespace HallowNotes
         readonly EditorView view; const double RowH = 2.2, CharW = 1.1;
         readonly List<Tok> toks = new List<Tok>();
         public Minimap(EditorView v) { view = v; ClipToBounds = true; Cursor = Cursors.Arrow; }
+        // v1.5: the minimap shows screen lines (a folded range is its header only), so it goes through the editor's line map
         int First(out int rows)
         {
-            var d = view.Document; rows = (int)(ActualHeight / RowH);
-            int lc = d.Text.LineCount, vis = view.VisibleRows;
+            rows = (int)(ActualHeight / RowH);
+            var m = view.Map; int lc = m.VisibleCount, vis = view.VisibleRows;
             if (lc <= rows) return 0;
-            double frac = Math.Max(0, Math.Min(1, view.TopLine / (double)Math.Max(1, lc - vis)));
+            double frac = Math.Max(0, Math.Min(1, view.TopVisible / (double)Math.Max(1, lc - vis)));
             return (int)Math.Round(frac * (lc - rows));
         }
         protected override void OnRender(DrawingContext dc)
@@ -54,15 +55,17 @@ namespace HallowNotes
             var d = view.Document; if (d == null) return;
             dc.DrawRectangle(EdColors.Gutter, null, new Rect(0, 0, ActualWidth, ActualHeight));
             int rows; int first = First(out rows);
-            int last = Math.Min(d.Text.LineCount, first + rows + 1);
+            var m = view.Map;
+            int last = Math.Min(m.VisibleCount, first + rows + 1);
             bool hl = d.Highlight;
-            for (int ln = first; ln < last; ln++)
+            for (int vi = first; vi < last; vi++)
             {
+                int ln = m.ToLine(vi);
                 int s = d.Text.LineStart(ln), e = d.Text.LineEnd(ln);
                 var t = d.Text.GetText(s, Math.Min(e - s, 160));
                 if (t.Length == 0) continue;
                 if (hl) d.Lex.Tokens(ln, t, toks); else toks.Clear();
-                double y = (ln - first) * RowH;
+                double y = (vi - first) * RowH;
                 int col = 0, i = 0;
                 while (i < t.Length)
                 {
@@ -75,7 +78,7 @@ namespace HallowNotes
                     if (4 + col * CharW > ActualWidth) break;
                 }
             }
-            double vy = (view.TopLine - first) * RowH;
+            double vy = (view.TopVisible - first) * RowH;
             dc.DrawRoundedRectangle(EdColors.CurLine, null, new Rect(0, Math.Max(0, vy), ActualWidth, view.VisibleRows * RowH), 3, 3);   // v1.1: no frame
         }
         TK Kind(int i) { foreach (var t in toks) if (i >= t.Start && i < t.Start + t.Len) return t.Kind; return TK.Text; }
@@ -83,7 +86,7 @@ namespace HallowNotes
         {
             int rows; int first = First(out rows);
             int ln = first + (int)(p.Y / RowH) - view.VisibleRows / 2;
-            view.ScrollToLine(Math.Max(0, ln), 0);
+            view.ScrollToVisible(Math.Max(0, ln));
         }
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { base.OnMouseLeftButtonDown(e); CaptureMouse(); ScrollTo(e.GetPosition(this)); e.Handled = true; }
         protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (IsMouseCaptured) ScrollTo(e.GetPosition(this)); }

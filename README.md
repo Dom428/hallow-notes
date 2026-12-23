@@ -2,13 +2,31 @@
 
 A Notepad++-style text and code editor for Windows 11 - tabs that come back next time (unsaved ones included), highlighting for
 27 languages (and your own, from a small text file), several carets and column selection, find / replace with regular
-expressions, find in files, compare and merge two files, bookmarks and bookmark tools, saved macros, word completion from the open tabs, ~40 encodings, printing, JSON / XML formatting and the usual line tools - with **its own editor control**: a piece table drawn line by line with
+expressions, find in files, compare and merge two files, code folding, tabs you can drag into a second window, bookmarks and bookmark tools, saved macros, word completion from the open tabs, ~40 encodings, printing, JSON / XML formatting and the usual line tools - with **its own editor control**: a piece table drawn line by line with
 `GlyphRun`s, so a 200 MB log opens in about half a second and typing in a 100,000-line file stays well under a frame. No
 third-party libraries; built with the C# compiler that ships with Windows. Part of the Hallow family (the family pipe,
 `status.json`, `theme.json` light / dark + accent, crash reports on this PC, updates from GitHub that ask first, `--snap`).
 
 It's a normal windowed app with no tray icon. The first `HallowNotes.exe` owns the window and answers the family pipe; starting
 it again (`HallowNotes.exe file.txt:120`, "Open with", drag and drop) hands the file to that window as a new tab.
+
+**New in 1.5:**
+- **Code folding**, like Notepad++: a chevron in the gutter beside every line that starts a block; click it to fold the block to
+  one line ending in a small **...** (click that, or the chevron, to open it again). Blocks come from the highlighter, so braces in
+  strings and comments don't count: **braces** for C#, C/C++, JavaScript / TypeScript, JSON, CSS, Java, Go, Rust, PHP, Kotlin,
+  Swift, Dart, PowerShell, shell, Perl and user languages (plus `#region` / `#endregion`; `} else {` keeps both blocks), **indent**
+  for Python, YAML, Ruby, Lua, SQL, Batch, Makefile and Dockerfile, **tags** for XML / HTML (`<br>` and the other void elements
+  need no closing tag), **headings** for Markdown and **sections** for INI / TOML; comments and strings over several lines fold too.
+  View > Folding (or the editor's right-click menu): **fold / unfold the block around the caret** (Ctrl+Alt+F / Ctrl+Alt+Shift+F),
+  **fold all / unfold all** (Alt+0 / Alt+Shift+0), **fold / unfold a level** (Alt+1..8 / Alt+Shift+1..8). Up / Down / Page keys,
+  clicks, the scroll bar, the minimap, split view, word wrap and selecting by the gutter all go by the folded lines; anything that
+  puts the caret inside a fold (find, go to line, a bookmark, undo, find in files) opens it. Folds are kept in the session and
+  move with the lines when you edit above them. View > Code folding turns the gutter off. Plain text and files past 20 MB don't fold.
+- **Tabs that move**: **drag a tab** along the tab row to reorder it, **drag it out of the window** to open it in a **second
+  window**, or onto the other window's tabs to move it there (the tab's right-click menu has "Move to a new window" / "Move to the
+  other window" too). The tab keeps its unsaved text, carets, undo, folds and bookmarks. Both windows share the settings, macros,
+  backups and the session: next start brings the second window back where it was, with its tabs. **Closing the second window moves
+  its tabs back** into the main window; closing the main window closes both (unsaved tabs in either are kept or asked about, as before).
 
 **New in 1.4:**
 - **More encodings**: besides UTF-8 and Windows-1252, the Encoding menu (or the status bar) can **reopen a file with** or
@@ -71,6 +89,8 @@ accent button), borderless settings cards and slim scroll bars, in light and dar
 | Replace all, 50,000 matches (one undo step) | 13 ms |
 | Word completion in a 5 MB file (84,000 different words): first list / counting the file in the background / each key after | 1 ms / 34 ms / 0.4-1.5 ms |
 | Diff of two 100,000-line files with 101 differences | 32 ms |
+| Code folding, 100,000-line C# file: finding every block / folding 20,000 of them / typing with them folded | 62 ms / 7 ms / median 0.91 ms, 95th 1.73 ms |
+| The folded-line map, 100,000 lines with 20,000 folds: build / 140,000 lookups | 4.5 ms / 3 ms |
 
 The editor numbers are the time to apply the edit and rebuild the visible lines' drawing (`RenderNow` into a `DrawingVisual`);
 WPF's own composition and the GPU come on top (normally ~1 frame). A cold read of a 200 MB file is as fast as the disk.
@@ -265,6 +285,7 @@ in place, play, delete (asks first; it can't be undone).
 | Ctrl+click, Ctrl+Alt+Up / Down, Ctrl+Shift+D | add a caret, above / below, next occurrence (Ctrl+D with the VS Code setting) |
 | Ctrl+F2, F2 / Shift+F2, Ctrl+Shift+F2 | toggle a bookmark, next / previous bookmark, clear them |
 | Ctrl+P | print (preview, then Windows' print dialog) |
+| Ctrl+Alt+F / Ctrl+Alt+Shift+F, Alt+0 / Alt+Shift+0, Alt+1..8 / Alt+Shift+1..8 | fold / unfold the caret's block, all, a level (1.5) |
 | Alt+drag, Alt+Shift+arrows | column selection |
 | Esc | back to one caret |
 | Ctrl+B | matching bracket |
@@ -284,12 +305,12 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
 
 ## Honest limits (vs Notepad++ / VS Code)
 
-- **No code folding, no IntelliSense, no language servers, no plugins, no spell check.** Word completion (1.3) only knows the
+- **No IntelliSense, no language servers, no plugins, no spell check.** Folding (1.5) is by braces / indent / tags / headings per language (not by syntax tree; user languages fold by braces only; no hover preview of a folded block). Two windows at most are reopened by the session (a third torn-off window's tabs come back in the second). Word completion (1.3) only knows the
   words in the open tabs (no keywords lists, no members, no function hints); in large-file mode (past 20 MB) it looks at the 128K
   characters around the caret only. Highlighting is lexical
   (no semantic colours): JavaScript regex literals and C++ raw strings aren't recognised, HTML's `<script>` / `<style>` contents
   are plain, Markdown is line-based (no setext headings or nested emphasis), YAML block scalars are plain.
-- The listed 27 languages + plain text, and user-defined ones (keywords, comments, strings, numbers - no folding, no themes beyond
+- The listed 27 languages + plain text, and user-defined ones (keywords, comments, strings, numbers; folded by braces - no themes beyond
   light / dark + the accent). Shell heredocs, Ruby / Perl regex literals and `%w()` forms, PHP mixed with HTML, and string
   interpolation inside strings aren't coloured.
 - Word wrap scrolls by logical line on the scroll bar (the thumb isn't proportional to wrapped rows); lines past 1,000,000

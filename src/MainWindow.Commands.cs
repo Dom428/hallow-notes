@@ -175,6 +175,8 @@ namespace HallowNotes
             sw("Line numbers", S.LineNumbers, b => S.LineNumbers = b, null);
             sw("Highlight the current line", S.HighlightLine, b => S.HighlightLine = b, null);
             sw("Minimap", S.Minimap, b => S.Minimap = b, null);
+            sw("Code folding", S.Folding, b => S.Folding = b, null);   // v1.5
+            view.Items.Add(FoldMenu());
             view.Items.Add(new Separator());
             view.Items.Add(Item("Split view (same file, two panes)", () => SetSplit(!Split), Split, "Ctrl+\\"));
             view.Items.Add(new Separator());
@@ -312,6 +314,17 @@ namespace HallowNotes
                 else if (ctrl) ToggleBookmark();
                 else NextBookmark(!shift);
                 return true;
+            }
+            // v1.5: folding (Notepad++'s keys)
+            if (Active != null && Active.Diff == null)
+            {
+                if (alt && !ctrl && key >= Key.D0 && key <= Key.D8)
+                {
+                    int n = key - Key.D0;
+                    if (n == 0) FoldCmd(ActiveView, shift ? "none" : "all"); else FoldCmd(ActiveView, (shift ? "unfold" : "fold") + n);
+                    return true;
+                }
+                if (ctrl && alt && key == Key.F) { FoldCmd(ActiveView, shift ? "unfold" : "fold"); return true; }
             }
             if (key == Key.Escape && !ctrl && !alt)
             {
@@ -485,7 +498,7 @@ namespace HallowNotes
             if (ok && forward && h.Len == 0 && h.Pos == from) ok = Search.Next(v.Document.Text, rx, from + 1, true, Find.Wrap, out h);
             if (!ok) { findStatus.Text = "Not found"; Msg("\"" + Find.Query + "\" not found"); return false; }
             v.Select(h.Pos, h.Pos + h.Len);
-            v.ScrollToLine(Math.Max(0, v.CaretLine - v.VisibleRows / 3), 0); v.EnsureVisible(v.Caret);
+            v.ShowLine(v.CaretLine); v.EnsureVisible(v.Caret);
             incStart = h.Pos;
             if (FindVisible) ShowCount(v, h);
             return true;
@@ -672,7 +685,7 @@ namespace HallowNotes
             var v = ActiveView; var t = v.Document.Text;
             ln = Math.Max(1, Math.Min(t.LineCount, ln));
             int p = t.LineStart(ln - 1) + Math.Min(Math.Max(0, col - 1), t.LineLength(ln - 1));
-            v.SetCaret(p); v.ScrollToLine(Math.Max(0, ln - 1 - v.VisibleRows / 3), 0); v.EnsureVisible(p);
+            v.SetCaret(p); v.ShowLine(ln - 1); v.EnsureVisible(p);
         }
 
         // ================================================================ tools
@@ -710,8 +723,7 @@ namespace HallowNotes
         public Tab AddDiffTab(DiffView dv)
         {
             var t = new Tab { Diff = dv };
-            dv.CopyRequested += toRight => { if (Active != null && Active.Diff == dv) CopyChange(toRight); };
-            dv.Changed += () => { if (Active != null && Active.Diff == dv) UpdateStatus(); };
+            WireDiff(t);
             MakeHeader(t); Tabs.Add(t); tabStrip.Children.Add(t.Header); Activate(t);
             Msg("F8 / Shift+F8: next / previous difference  ·  Alt+Right / Alt+Left: copy the change across");
             return t;
@@ -721,7 +733,7 @@ namespace HallowNotes
         {
             if (Active == null || Active.Diff == null) { Msg("Open a compare tab first (Tools > Compare with)."); return "no compare tab"; }
             var dv = Active.Diff; var target = toRight ? dv.RightDoc : dv.LeftDoc;
-            if (target != null && !Tabs.Any(t => t.Diff == null && t.Doc == target)) { Msg(target.Name + "'s tab was closed - open it again and compare to merge."); return "tab closed"; }
+            if (target != null && !AllTabs.Any(t => t.Diff == null && t.Doc == target)) { Msg(target.Name + "'s tab was closed - open it again and compare to merge."); return "tab closed"; }
             var err = dv.CopyChange(toRight);
             Msg(err ?? "Copied the change to " + target.Name + " (not saved yet; Ctrl+Z here undoes it).");
             UpdateStatus();
@@ -819,7 +831,7 @@ namespace HallowNotes
         void GoToLine(EditorView v, int ln)
         {
             var t = v.Document.Text; ln = Math.Max(0, Math.Min(t.LineCount - 1, ln));
-            v.SetCaret(t.LineStart(ln)); v.ScrollToLine(Math.Max(0, ln - v.VisibleRows / 3), 0); v.EnsureVisible(v.Caret); v.Focus();
+            v.SetCaret(t.LineStart(ln)); v.ShowLine(ln); v.EnsureVisible(v.Caret); v.Focus();
         }
         // the Bookmarks menu: the commands, then a jump list of every bookmarked line with its text
         public List<string> BookmarkList()
@@ -1019,6 +1031,7 @@ namespace HallowNotes
                 "Carets: Ctrl+click add, Alt+drag or Alt+Shift+arrows column, Ctrl+Alt+Up/Down add above/below, " + (S.CtrlDNext ? "Ctrl+D next occurrence (Ctrl+Shift+D duplicates)" : "Ctrl+Shift+D next occurrence") + ", Esc one caret\n" +
                 "Search: Ctrl+F find, Ctrl+H replace, Ctrl+Shift+F find in files, F3 / Shift+F3, Ctrl+G go to line, Ctrl+B bracket  ·  Bookmarks: Ctrl+F2 toggle, F2 / Shift+F2 next / previous  ·  Ctrl+P print\n" +
                 "Compare: F8 / Shift+F8 next / previous change, Alt+Right / Alt+Left copy it across, Ctrl+Z undo the copy\n" +
+                "Folding: Ctrl+Alt+F fold / Ctrl+Alt+Shift+F unfold the block, Alt+0 / Alt+Shift+0 all, Alt+1..8 / Alt+Shift+1..8 a level  ·  Tabs: drag to reorder, drag out for a second window\n" +
                 "View: Alt+Z wrap, Ctrl+\\ split, Ctrl+wheel or Ctrl++ / Ctrl+- zoom, Ctrl+0 reset  ·  Macro: Ctrl+Shift+R record, Ctrl+Shift+P play";
             ShowInfo("keyboard", text, null);
         }
@@ -1107,17 +1120,19 @@ namespace HallowNotes
         // ---- status.json: counts and states only - never a file name, folder, path or any text
         public string StatusJson()
         {
-            var docs = Tabs.Where(t => t.Diff == null).ToList();
+            if (Primary != null) return Primary.StatusJson();
+            var tabs = AllTabs; var docs = tabs.Where(t => t.Diff == null).ToList();   // v1.5: every window
             return Family.Json(new Dictionary<string, object> {
                 { "app", "Notes" }, { "version", Program.Version }, { "updated", Family.Time(DateTime.Now) }, { "running", !exiting },
-                { "windows", 1 }, { "tabs", Tabs.Count }, { "unsavedTabs", docs.Count(t => t.Doc.IsDirty) }, { "untitledTabs", docs.Count(t => t.Doc.FilePath == null) },
-                { "compareTabs", Tabs.Count(t => t.Diff != null) }, { "largeFiles", docs.Count(t => t.Doc.IsLarge) }, { "splitView", Split },
+                { "windows", 1 + Others.Count }, { "tabs", tabs.Count() }, { "unsavedTabs", docs.Count(t => t.Doc.IsDirty) }, { "untitledTabs", docs.Count(t => t.Doc.FilePath == null) },
+                { "compareTabs", tabs.Count(t => t.Diff != null) }, { "foldedRanges", docs.Sum(t => t.Doc.Folds.Folded.Count) }, { "largeFiles", docs.Count(t => t.Doc.IsLarge) }, { "splitView", Split },
                 { "macroRecording", Macro.Recording }, { "savedMacros", S.Macros.Count }, { "bookmarks", docs.Sum(t => t.Doc.Bookmarks.Count) }, { "userLanguages", Languages.All.Count(l => l.User) }, { "findInFilesRunning", FindInFilesRunning }, { "findIndex", File.Exists(Paths.FindIndex) },
                 { "look", Look.IsLight ? "light" : "dark" }, { "lastCrash", Crash.Last().HasValue ? Family.Time(Crash.Last().Value) : null } });
         }
         public void WriteStatus(bool force)
         {
             if (SnapMode) return;
+            if (Primary != null) { Primary.WriteStatus(force); return; }
             if (statusSoon == null) { statusSoon = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }; statusSoon.Tick += (o, e) => { statusSoon.Stop(); var json = StatusJson(); var key = Regex.Replace(json, "\"updated\":\"[^\"]*\"", ""); if (key == lastStatus) return; lastStatus = key; new Thread(() => Family.WriteStatus(json)) { IsBackground = true }.Start(); }; }
             if (force) lastStatus = null;
             statusSoon.Stop(); statusSoon.Start();

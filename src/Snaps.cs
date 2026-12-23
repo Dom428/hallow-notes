@@ -27,6 +27,7 @@ namespace HallowNotes
                 Look.IsLight = light; Accent.Hex = Accent.Own; Program.LoadTheme(app);
                 var look = light ? "light" : "dark";
                 if (Only14) { V14(dir, look); continue; }
+                if (Only15) { V15(dir, look); continue; }
                 foreach (var wide in new[] { 1280, 900 })
                 {
                     double h = wide == 1280 ? 800 : 620; var tag = look + "-" + wide;
@@ -105,8 +106,9 @@ namespace HallowNotes
                     Save(cw, Path.Combine(dir, "complete-" + look + "-" + wide + ".png"), wide, wide == 900 ? 620 : 520);
                 }
                 V14(dir, look);
+                V15(dir, look);
             }
-            if (Only14) { app.Shutdown(); return; }
+            if (Only14 || Only15) { app.Shutdown(); return; }
             // one per language (dark)
             Look.IsLight = false; Program.LoadTheme(app);
             foreach (var kv in Sample.ByLanguage)
@@ -161,6 +163,56 @@ namespace HallowNotes
                 fw.ActiveView.SetCaret(0); fw.ActiveView.ScrollToLine(0, 0);
                 Save(fw, Path.Combine(dir, "bookmark-matches-" + look + "-" + wide + ".png"), wide, wide == 900 ? 620 : 520);
             }
+        }
+        // v1.5: "--snap <folder> --only15" makes just these: code folding (C#, Python, Markdown, HTML; wrapped; narrow; fold all; the
+        // menu), a tab moved into a second window, the tab menu and the card that follows a tab dragged out of the window
+        public static bool Only15;
+        static void V15(string dir, string look)
+        {
+            foreach (var wide in new[] { 1280, 900 })
+            {
+                var w = Seeded(false); var d = w.Active.Doc;
+                foreach (var ln in new[] { 17, 27, 38 }) d.Folds.Fold(ln);
+                Save(w, Path.Combine(dir, "fold-cs-" + look + "-" + wide + ".png"), wide, wide == 1280 ? 800 : 620);
+            }
+            var aw = Seeded(false); aw.FoldCmd(aw.ActiveView, "all"); aw.ActiveView.SetCaret(0);
+            Save(aw, Path.Combine(dir, "fold-all-" + look + "-900.png"), 900, 620);
+            var lw = Seeded(false); lw.FoldCmd(lw.ActiveView, "fold3"); lw.ActiveView.SetCaret(lw.Active.Doc.Text.LineStart(9));
+            Save(lw, Path.Combine(dir, "fold-level3-" + look + "-900.png"), 900, 620);
+            foreach (var kv in new[] { "tool.py", "README.md", "page.html", "config.json", "lantern.ini" })
+            {
+                var w = Seeded(false);
+                var d = new Document(Sample.ByLanguage[kv]) { FilePath = Root + kv, Lang = Languages.ForFile(kv) }; d.Stamp();
+                var t = w.AddTab(d, true);
+                var rs = d.Folds.All();
+                foreach (var r in rs.Where(x => x.Depth == (kv == "README.md" ? 1 : kv == "page.html" ? 2 : 0)).Skip(kv == "tool.py" ? 1 : 0).Take(2)) d.Folds.Fold(r.Header);
+                w.ActiveView.SetCaret(0);
+                Save(w, Path.Combine(dir, "fold-" + Path.GetExtension(kv).TrimStart('.') + "-" + look + "-900.png"), 900, 560);
+            }
+            // wrapped long lines with a fold; the narrowest window
+            var ww = Seeded(false); ww.S.WordWrap = true; ww.ApplySettings(); ww.Active.Doc.Folds.Fold(17); ww.Active.Doc.Folds.Fold(30);
+            Save(ww, Path.Combine(dir, "fold-wrap-" + look + "-560.png"), 560, 520);
+            var nw = Seeded(true); nw.Active.Doc.Folds.Fold(8);
+            Save(nw, Path.Combine(dir, "fold-narrow-minimap-" + look + "-900.png"), 900, 620);
+            // the menus
+            var mw = Seeded(false);
+            SaveMenu(Take(mw.FoldMenu()), mw, Path.Combine(dir, "menu-folding-" + look + ".png"));
+            var cm = new ContextMenu(); mw.TabMenu(mw.Tabs[1], cm);
+            var items = cm.Items.Cast<object>().ToList(); cm.Items.Clear();
+            SaveMenu(items, mw, Path.Combine(dir, "menu-tab-" + look + ".png"));
+            // a tab moved into a second window (both windows drawn), and the drag card
+            var pw = Seeded(false);
+            var w2 = pw.TearOff(pw.Tabs[1], null); pw.MoveTab(pw.Tabs[2], w2, 1);
+            Save(pw, Path.Combine(dir, "window-main-" + look + "-900.png"), 900, 560);
+            Save(w2, Path.Combine(dir, "window-second-" + look + "-900.png"), 900, 560);
+            Save(w2, Path.Combine(dir, "window-second-" + look + "-560.png"), 560, 480);
+            var card = pw.GhostCard("notes.md", TabDrag.Action(false, false, 3));
+            var host = new Border { Background = pw.Background, Padding = new Thickness(28), Child = card };
+            TextElement.SetFontFamily(host, pw.FontFamily); TextElement.SetFontSize(host, pw.FontSize);
+            host.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); var sz = host.DesiredSize; host.Arrange(new Rect(sz)); host.UpdateLayout();
+            var bmp = new RenderTargetBitmap((int)Math.Ceiling(sz.Width), (int)Math.Ceiling(sz.Height), 96, 96, PixelFormats.Pbgra32); bmp.Render(host);
+            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(bmp));
+            using (var f = File.Create(Path.Combine(dir, "tab-drag-card-" + look + ".png"))) enc.Save(f);
         }
         static List<object> Take(MenuItem m) { var l = m.Items.Cast<object>().ToList(); m.Items.Clear(); return l; }
         // a menu drawn open on the window's background: the items go in a menu item whose submenu (the popup's content, taken out of

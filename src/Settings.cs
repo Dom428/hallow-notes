@@ -111,7 +111,8 @@ namespace HallowNotes
         [DataMember] public bool CtrlDNext;                                     // v1.2: Ctrl+D selects the next match (VS Code) instead of duplicating
         [DataMember] public bool SuggestWords = true;                           // v1.3: the word list pops up after 3 letters (Ctrl+Space either way)
         [DataMember] public bool PrintLineNumbers = true, PrintHeader = true, PrintColour = true;   // v1.4: printing
-        [OnDeserializing] void D(StreamingContext c) { SuggestWords = true; PrintLineNumbers = true; PrintHeader = true; PrintColour = true; Look = "follow"; UseHallowAccent = true; FontFamily = ""; FontSize = 13; TabSize = 4; InsertSpaces = true; DetectIndent = true; LineNumbers = true; HighlightLine = true; RestoreSession = true; BackupSeconds = 7; CheckUpdates = true; NewEol = "CRLF"; NewEncoding = "UTF-8"; Recent = new List<string>(); LastFindMask = "*.*"; Zoom = 1.0; Macros = new List<SavedMacro>(); }
+        [DataMember] public bool Folding = true;                                // v1.5: code folding (fold markers in the gutter)
+        [OnDeserializing] void D(StreamingContext c) { Folding = true; SuggestWords = true; PrintLineNumbers = true; PrintHeader = true; PrintColour = true; Look = "follow"; UseHallowAccent = true; FontFamily = ""; FontSize = 13; TabSize = 4; InsertSpaces = true; DetectIndent = true; LineNumbers = true; HighlightLine = true; RestoreSession = true; BackupSeconds = 7; CheckUpdates = true; NewEol = "CRLF"; NewEncoding = "UTF-8"; Recent = new List<string>(); LastFindMask = "*.*"; Zoom = 1.0; Macros = new List<SavedMacro>(); }
 
         public static string FilePath { get { return Path.Combine(Paths.Dir, "settings.json"); } }
         public static NotesSettings Load() { var s = Json.Load<NotesSettings>(FilePath) ?? new NotesSettings(); s.Fix(); return s; }
@@ -168,6 +169,8 @@ namespace HallowNotes
         [DataMember] public long DiskTicks, DiskSize;   // what the file on disk was when the tab last read or saved it
         [DataMember] public double ScrollX;             // v1.2: horizontal scroll
         [DataMember] public List<int> Bookmarks;        // v1.2: bookmarked lines (null in older sessions)
+        [DataMember] public List<int> Folds;            // v1.5: folded lines (the first line of each folded range; null = none)
+        [DataMember] public int Window;                 // v1.5: 1 = the tab was in the second window
     }
     [DataContract]
     public class SessionData
@@ -176,6 +179,7 @@ namespace HallowNotes
         [DataMember] public int Active;
         [DataMember] public double Left = double.NaN, Top = double.NaN, Width = 1180, Height = 760;
         [DataMember] public bool Maximized, Split;
+        [DataMember] public double[] Window2;   // v1.5: the second window (left, top, width, height), null when there was none
         [OnDeserializing] void D(StreamingContext c) { Tabs = new List<TabSession>(); Left = Top = double.NaN; Width = 1180; Height = 760; }
         public static SessionData Load() { return Json.Load<SessionData>(Paths.Session); }
         public void Save() { if (NotesSettings.Frozen) return; Json.Save(Paths.Session, this); }
