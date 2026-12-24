@@ -161,6 +161,9 @@ namespace HallowNotes
         public bool CanUndo { get { return undo.Count > 0; } }
         public bool CanRedo { get { return redo.Count > 0; } }
         public int UndoCount { get { return undo.Count; } }
+        // v1.6: the edit Ctrl+Z would undo now, to tell later whether it's still the last one (or still there at all)
+        public object LastEdit { get { return Top; } }
+        public bool HasEdit(object edit) { return undo.Contains(edit as UndoGroup); }
         // returns the carets to put back (or null)
         public object Undo()
         {

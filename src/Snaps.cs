@@ -2,7 +2,8 @@
 // written to disk except the PNGs, no pipe, no settings, a fake clipboard): code with highlighting and dirty tabs, find / replace,
 // find in files results, compare, split view, settings, and one picture per language (dark); v1.2: merge, bookmarks, saving a macro,
 // the macros page and a user-defined language; v1.3: the word completion list; v1.4: the print preview, the encoding and bookmark
-// menus, the find panel's Bookmark button ("--only14" makes just those).
+// menus, the find panel's Bookmark button ("--only14" makes just those); v1.5: "--only15"; v1.6: "--only16" (words marked inside
+// changed rows, the word list with keywords and matches inside words).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -28,6 +29,7 @@ namespace HallowNotes
                 var look = light ? "light" : "dark";
                 if (Only14) { V14(dir, look); continue; }
                 if (Only15) { V15(dir, look); continue; }
+                if (Only16) { V16(dir, look); continue; }
                 foreach (var wide in new[] { 1280, 900 })
                 {
                     double h = wide == 1280 ? 800 : 620; var tag = look + "-" + wide;
@@ -107,8 +109,9 @@ namespace HallowNotes
                 }
                 V14(dir, look);
                 V15(dir, look);
+                V16(dir, look);
             }
-            if (Only14 || Only15) { app.Shutdown(); return; }
+            if (Only14 || Only15 || Only16) { app.Shutdown(); return; }
             // one per language (dark)
             Look.IsLight = false; Program.LoadTheme(app);
             foreach (var kv in Sample.ByLanguage)
@@ -214,6 +217,29 @@ namespace HallowNotes
             var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(bmp));
             using (var f = File.Create(Path.Combine(dir, "tab-drag-card-" + look + ".png"))) enc.Save(f);
         }
+        // v1.6: "--snap <folder> --only16" makes just these
+        public static bool Only16;
+        static void V16(string dir, string look)
+        {
+            // compare: words marked inside changed rows, a line too different for that, one only on each side; then copied across
+            foreach (var wide in new[] { 1280, 900, 560 })
+            {
+                var w = Seeded(false);
+                var ct = w.Compare(w.AddTab(new Document(Sample.WordsOld) { FilePath = Root + "Lamp.v1.cs" }, false), w.AddTab(new Document(Sample.WordsNew) { FilePath = Root + "Lamp.cs" }, false));
+                Save(w, Path.Combine(dir, "words-" + look + "-" + wide + ".png"), wide, wide == 1280 ? 560 : 480);
+                if (wide != 900) continue;
+                w.CopyAll(true); Save(w, Path.Combine(dir, "copy-all-" + look + "-900.png"), 900, 480);
+            }
+            // the word list: letters inside a word, the language's keywords, a user language's keywords
+            foreach (var kv in new[] { "gUN", "ret", "sta" })
+            {
+                var w = Seeded(false);
+                var d = new Document(Sample.Names) { FilePath = Root + "Names.cs", Lang = Languages.ForFile("x.cs") }; d.Stamp(); w.AddTab(d, true);
+                var v = w.ActiveView; v.SetCaret(d.Text.LineEnd(8)); v.NewLine();
+                foreach (var ch in kv) v.TypeText(ch.ToString());
+                Save(w, Path.Combine(dir, "complete-" + kv + "-" + look + "-900.png"), 900, 480);
+            }
+        }
         static List<object> Take(MenuItem m) { var l = m.Items.Cast<object>().ToList(); m.Items.Clear(); return l; }
         // a menu drawn open on the window's background: the items go in a menu item whose submenu (the popup's content, taken out of
         // the popup so no window is opened) is drawn inline
@@ -303,6 +329,9 @@ namespace HallowNotes
     {
         public const string Cs = "// Lantern - a tiny desk lamp controller\r\nusing System;\r\nusing System.Collections.Generic;\r\n\r\nnamespace Lantern\r\n{\r\n    /// <summary>One lamp on the desk.</summary>\r\n    public sealed class Lamp\r\n    {\r\n        public string Name { get; set; }\r\n        public int Brightness = 80;   // percent\r\n        readonly List<string> log = new List<string>();\r\n\r\n#if DEBUG\r\n        const bool Verbose = true;\r\n#endif\r\n        public void Glow(double hours)\r\n        {\r\n            // TODO: let the user pick the glow colour\r\n            var colour = hours > 2.5 ? \"warm amber\" : @\"cool\\white\";\r\n            for (int i = 0; i < 3; i++)\r\n            {\r\n                log.Add($\"{Name}: {colour} #{i}\");\r\n            }\r\n            Console.WriteLine(\"Lantern glowing at \" + Brightness + \"%\");\r\n        }\r\n\r\n        /* Dim the lantern slowly,\r\n           one step a second. */\r\n        public async System.Threading.Tasks.Task Dim(int to)\r\n        {\r\n            while (Brightness > to) { Brightness -= 5; await System.Threading.Tasks.Task.Delay(1000); }\r\n        }\r\n    }\r\n\r\n    static class Program\r\n    {\r\n        static void Main(string[] args)\r\n        {\r\n            var lamp = new Lamp { Name = \"Desk lantern\" };\r\n            lamp.Glow(args.Length > 0 ? double.Parse(args[0]) : 3.0);\r\n        }\r\n    }\r\n}\r\n";
         public static string CsOld { get { return Cs.Replace("        public int Brightness = 80;   // percent\r\n", "        public int Brightness = 60;\r\n").Replace("            // TODO: let the user pick the glow colour\r\n", "").Replace("        /* Dim the lantern slowly,\r\n           one step a second. */\r\n", "        // Dim the lantern\r\n").Replace("Desk lantern", "Lantern"); } }
+        public const string WordsOld = "public sealed class Lamp\n{\n    public int Brightness = 60;\n    readonly List<string> log = new List<string>();\n\n    public string Describe(string user)\n    {\n        var name = users.Find(user);\n        // greet them\n        return \"Hello \" + name + \", the lamp is on\";\n    }\n    old = legacy.Import(path, mode);\n    int Watts() { return 5; }\n}\n";
+        public const string WordsNew = "public sealed class Lamp\n{\n    public int Brightness = 80;   // percent\n    readonly List<Entry> log = new List<Entry>();\n\n    public string Describe(string userId)\n    {\n        var name = users.FindById(userId);\n        return \"Hello \" + name + \",  the lantern is on\";\n    }\n    [Obsolete] event Action Dimmed;\n    int Watts() { return 5; }\n    bool IsOn { get; set; }\n}\n";
+        public const string Names = "class Names\n{\n    string getUserName(int id) { return users[id].displayName; }\n    string getUserNumber(int id) { return \"#\" + id; }\n    int retry_count = 3, max_retry_delay = 20;\n    bool isStarted; string state;\n    void Start()\n    {\n        var name = getUserName(1);\n        \n    }\n}\n";
         public const string Md = "# Lantern notes\n\nA **tiny** lamp controller with a *warm* glow.\n\n## To do\n\n- Write the `README`\n- Pick colours: [palette](https://example.com/palette)\n1. Measure power draw\n\n> Keep it simple.\n\n```powershell\n.\\build.ps1 -Tests\n```\n\nThe lantern glows amber after dark,\nand white during the day.\n\tA tab-indented line.\nTrailing spaces here   \n";
         public const string Json = "{\r\n  \"name\": \"lantern\",\r\n  \"version\": \"1.4.2\",\r\n  \"brightness\": 80,\r\n  \"night\": { \"from\": \"21:00\", \"to\": \"07:00\", \"warm\": true },\r\n  \"colours\": [\"#FFB060\", \"#FFFFFF\", null],\r\n  \"ratio\": 0.75e1\r\n}\r\n";
         public const string Ps = "# Build the lantern firmware\r\nparam([switch]$Tests, [string]$Out = \"bin\")\r\n$ErrorActionPreference = 'Stop'\r\n<# Multi-line\r\n   comment #>\r\nfunction Build-Lantern {\r\n    $files = Get-ChildItem -Path src -Filter *.cs -Recurse\r\n    if ($files.Count -eq 0 -and -not $Tests) { throw \"nothing to build\" }\r\n    Write-Host \"Building $($files.Count) files into $Out\"\r\n}\r\n$notes = @\"\r\nhere-string line\r\n\"@\r\nBuild-Lantern\r\n";

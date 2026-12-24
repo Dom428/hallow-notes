@@ -110,7 +110,8 @@ namespace HallowNotes
                 Item("Format JSON", V(v => Transform(v, s => TextTools.JsonFormat(s, v.Document.IndentUnit, false).Replace("\n", v.Document.EolText), false)), false, "Ctrl+Alt+Shift+J"), Item("Minify JSON", V(v => Transform(v, s => TextTools.JsonFormat(s, "", true), false))),
                 Item("Format XML", V(v => Transform(v, s => TextTools.XmlFormat(s, v.Document.IndentUnit, false).Replace("\n", v.Document.EolText), false))), Item("Minify XML", V(v => Transform(v, s => TextTools.XmlFormat(s, "", true), false))), null,
                 codec, hashes, null, cmp,
-                Item("Compare: copy the change to the right", () => CopyChange(true), false, "Alt+Right"), Item("Compare: copy the change to the left", () => CopyChange(false), false, "Alt+Left") }); });
+                Item("Compare: copy the change to the right", () => CopyChange(true), false, "Alt+Right"), Item("Compare: copy the change to the left", () => CopyChange(false), false, "Alt+Left"),
+                Item("Compare: copy all changes to the right", () => CopyAll(true), false, "Ctrl+Alt+Right"), Item("Compare: copy all changes to the left", () => CopyAll(false), false, "Ctrl+Alt+Left") }); });
             menuMakers.Add(() => {
             var mac = top("_Macro", new MenuItem[0]);
             mac.SubmenuOpened += (o, e) => { if (e.OriginalSource == mac) FillMacros(mac); };
@@ -305,6 +306,7 @@ namespace HallowNotes
             if (Active != null && Active.Diff != null)
             {
                 if (alt && !ctrl && !shift && (key == Key.Right || key == Key.Left)) { CopyChange(key == Key.Right); return true; }
+                if (alt && ctrl && !shift && (key == Key.Right || key == Key.Left)) { CopyAll(key == Key.Right); return true; }   // v1.6
                 if (ctrl && !alt && !shift && key == Key.Z && Active.Diff.MergeCount > 0 && !findPanel.IsKeyboardFocusWithin) { var err = Active.Diff.UndoMerge(); Msg(err ?? "Undid the last copy."); UpdateStatus(); return true; }
             }
             // v1.2: bookmarks (Notepad++'s keys)
@@ -342,7 +344,7 @@ namespace HallowNotes
 
         static ToggleButton Chip(string text, string tip)
         {
-            var b = new ToggleButton { Content = text, ToolTip = tip, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(2, 0, 0, 0), MinWidth = 30, Focusable = false, FontFamily = new FontFamily("Consolas"), FontWeight = FontWeights.SemiBold };
+            var b = new SwitchToggle { Content = text, ToolTip = tip, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(2, 0, 0, 0), MinWidth = 30, Focusable = false, FontFamily = new FontFamily("Consolas"), FontWeight = FontWeights.SemiBold };
             b.SetResourceReference(StyleProperty, "Pill"); return b;
         }
         TextBox Field(double width)
@@ -398,7 +400,7 @@ namespace HallowNotes
             r2.Children.Add(maskBox); r2.Children.Add(browse); r2.Children.Add(folderBox);
             Grid.SetRow(r2, 2); Grid.SetColumn(r2, 1); grid.Children.Add(r2);
             var b2 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 6, 0, 0) };
-            subBtn = new CheckBox { Content = "Subfolders", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) }; subBtn.SetResourceReference(StyleProperty, "Switch");
+            subBtn = new SwitchBox { Content = "Subfolders", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) }; subBtn.SetResourceReference(StyleProperty, "Switch");
             var all = Ui.Btn("Find all", "Search every file (Enter)", StartFindInFiles); all.Margin = new Thickness(4, 0, 0, 0);
             all.SetResourceReference(StyleProperty, "Accent");
             b2.Children.Add(subBtn); b2.Children.Add(all);
@@ -729,13 +731,16 @@ namespace HallowNotes
             return t;
         }
         // v1.2: merge - copies the change under the caret into the other side's open tab (one undo step there)
-        public string CopyChange(bool toRight)
+        public string CopyChange(bool toRight) { return CopyAcross(toRight, false); }
+        public string CopyAll(bool toRight) { return CopyAcross(toRight, true); }   // v1.6: every change, one undo step
+        string CopyAcross(bool toRight, bool all)
         {
             if (Active == null || Active.Diff == null) { Msg("Open a compare tab first (Tools > Compare with)."); return "no compare tab"; }
             var dv = Active.Diff; var target = toRight ? dv.RightDoc : dv.LeftDoc;
             if (target != null && !AllTabs.Any(t => t.Diff == null && t.Doc == target)) { Msg(target.Name + "'s tab was closed - open it again and compare to merge."); return "tab closed"; }
-            var err = dv.CopyChange(toRight);
-            Msg(err ?? "Copied the change to " + target.Name + " (not saved yet; Ctrl+Z here undoes it).");
+            int n = dv.Result.Hunks;
+            var err = all ? dv.CopyAll(toRight) : dv.CopyChange(toRight);
+            Msg(err ?? (all ? "Copied " + (n == 1 ? "the change" : "all " + n + " changes") + " to " : "Copied the change to ") + target.Name + " (not saved yet; Ctrl+Z here undoes it).");
             UpdateStatus();
             return err;
         }
@@ -1030,7 +1035,7 @@ namespace HallowNotes
                 "Edit: Ctrl+D duplicate, Ctrl+L delete line, Ctrl+Shift+Up/Down move lines, Ctrl+J join, Ctrl+Q comment, Ctrl+U / Ctrl+Shift+U case, Ctrl+Space complete a word\n" +
                 "Carets: Ctrl+click add, Alt+drag or Alt+Shift+arrows column, Ctrl+Alt+Up/Down add above/below, " + (S.CtrlDNext ? "Ctrl+D next occurrence (Ctrl+Shift+D duplicates)" : "Ctrl+Shift+D next occurrence") + ", Esc one caret\n" +
                 "Search: Ctrl+F find, Ctrl+H replace, Ctrl+Shift+F find in files, F3 / Shift+F3, Ctrl+G go to line, Ctrl+B bracket  ·  Bookmarks: Ctrl+F2 toggle, F2 / Shift+F2 next / previous  ·  Ctrl+P print\n" +
-                "Compare: F8 / Shift+F8 next / previous change, Alt+Right / Alt+Left copy it across, Ctrl+Z undo the copy\n" +
+                "Compare: F8 / Shift+F8 next / previous change, Alt+Right / Alt+Left copy it across (with Ctrl: every change), Ctrl+Z undo the copy\n" +
                 "Folding: Ctrl+Alt+F fold / Ctrl+Alt+Shift+F unfold the block, Alt+0 / Alt+Shift+0 all, Alt+1..8 / Alt+Shift+1..8 a level  ·  Tabs: drag to reorder, drag out for a second window\n" +
                 "View: Alt+Z wrap, Ctrl+\\ split, Ctrl+wheel or Ctrl++ / Ctrl+- zoom, Ctrl+0 reset  ·  Macro: Ctrl+Shift+R record, Ctrl+Shift+P play";
             ShowInfo("keyboard", text, null);

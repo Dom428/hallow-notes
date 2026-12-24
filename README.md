@@ -2,13 +2,26 @@
 
 A Notepad++-style text and code editor for Windows 11 - tabs that come back next time (unsaved ones included), highlighting for
 27 languages (and your own, from a small text file), several carets and column selection, find / replace with regular
-expressions, find in files, compare and merge two files, code folding, tabs you can drag into a second window, bookmarks and bookmark tools, saved macros, word completion from the open tabs, ~40 encodings, printing, JSON / XML formatting and the usual line tools - with **its own editor control**: a piece table drawn line by line with
+expressions, find in files, compare and merge two files, code folding, tabs you can drag into a second window, bookmarks and bookmark tools, saved macros, word completion from the open tabs and the language's keywords, ~40 encodings, printing, JSON / XML formatting and the usual line tools - with **its own editor control**: a piece table drawn line by line with
 `GlyphRun`s, so a 200 MB log opens in about half a second and typing in a 100,000-line file stays well under a frame. No
 third-party libraries; built with the C# compiler that ships with Windows. Part of the Hallow family (the family pipe,
 `status.json`, `theme.json` light / dark + accent, crash reports on this PC, updates from GitHub that ask first, `--snap`).
 
 It's a normal windowed app with no tray icon. The first `HallowNotes.exe` owns the window and answers the family pipe; starting
 it again (`HallowNotes.exe file.txt:120`, "Open with", drag and drop) hands the file to that window as a new tab.
+
+**New in 1.6:**
+- **Compare marks the words that differ**: inside a changed line, the words (or spaces) that aren't the same get a stronger tint
+  and a line under them. Very long lines, and lines with little in common, are still coloured whole. The gutter has a sign beside
+  every difference too: **~** changed, **-** only on the left, **+** only on the right.
+- **Copy all**: **All to left / All to right** in the compare toolbar (Ctrl+Alt+Left / Ctrl+Alt+Right) copy every change into the
+  other open tab as **one undo step**; lines that are the same, and their bookmarks, stay as they are. Like copying one change, it
+  only changes the open tab - no file is written until you save. Ctrl+Z in the compare tab undoes the copy, and now leaves alone
+  anything you typed in that tab since.
+- **Word completion knows the language's keywords** (a user-defined language's too), after this file's own words and without
+  listing a word twice, and it looks **inside words**: "user" finds `getUserName`, "gUN" or "geUsNa" does too, "m_d" finds
+  `max_retry_delay`. Words that start with what you typed always come first.
+- Switches, tabs and option buttons work for screen readers and other accessibility tools.
 
 **New in 1.5:**
 - **Code folding**, like Notepad++: a chevron in the gutter beside every line that starts a block; click it to fold the block to
@@ -89,6 +102,8 @@ accent button), borderless settings cards and slim scroll bars, in light and dar
 | Replace all, 50,000 matches (one undo step) | 13 ms |
 | Word completion in a 5 MB file (84,000 different words): first list / counting the file in the background / each key after | 1 ms / 34 ms / 0.4-1.5 ms |
 | Diff of two 100,000-line files with 101 differences | 32 ms |
+| Copy all, 10,000 changes in 60,000 lines (and compare again) / word marks for 50 of the longest lines | 0.5 s / 4 ms |
+| Word completion, matching inside 60,000 different words | up to 7 ms per key |
 | Code folding, 100,000-line C# file: finding every block / folding 20,000 of them / typing with them folded | 62 ms / 7 ms / median 0.91 ms, 95th 1.73 ms |
 | The folded-line map, 100,000 lines with 20,000 folds: build / 140,000 lookups | 4.5 ms / 3 ms |
 
@@ -133,6 +148,11 @@ WPF's own composition and the GPU come on top (normally ~1 frame). A cold read o
   Page Up / Page Down pick, Tab or Enter (or a click) replaces the typed letters with the word, Esc or a non-word key closes it.
   Ctrl+Space (Edit > Complete word) opens it any time. A word you've typed only once (the one you're typing) isn't offered. Off
   while a macro records or plays, and with several carets. Settings > Editor > Word completion turns the automatic list off.
+  v1.6: the language's keywords, types and constants are in the list too (this file's words, then those, then the other tabs'
+  words; in SQL and other any-case languages in the case you're typing). Below the words that start with the letters come words
+  with a part that does (parts = camelCase humps, snake_case pieces, digits), then words whose parts' first letters spell them:
+  type a capital or a `_` ("gUN", "m_d"), or press Ctrl+Space to try small letters ("gun"). To stay out of the way, a keyword typed
+  in full brings up no other keywords, and Enter on a match inside a word is a new line unless you picked it with the arrows (Tab takes it).
 - **Bookmark tools** (v1.4, Search > Bookmarks): cut / copy / delete the bookmarked lines (copy gives each with its line break),
   paste to (replace) them (every bookmarked line becomes the clipboard's text, its breaks the document's own), remove the lines
   that aren't bookmarked, invert, and bookmark the lines with a match of the find panel's text (case / word / regex as set). One
@@ -252,14 +272,16 @@ errors say where) and **XML** (the framework's reader / writer, DTDs ignored, th
 the whole file, with the document's indent and line endings. Base64, URL and (1.2) **HTML entity** encode / decode (UTF-8).
 **SHA-256 / SHA-1 / SHA-512 / MD5** of the selection or the file (shown with a Copy button). **Compare** (side by side, Myers' O(ND)
 diff in linear space): with another tab, or with the saved file on disk; equal lines lined up with filler rows, changed / added /
-removed colours, F8 / Shift+F8 jump between differences, both sides scroll together.
+removed colours with ~ + - in the gutter, F8 / Shift+F8 jump between differences, both sides scroll together. Changed lines are
+compared again word by word (1.6) when they're drawn: words, runs of spaces and single symbols; lines past 2,000 characters or 400
+such parts, or with less than 30% in common, keep the whole-line colour.
 
 **Merge (1.2):** the compare tab's toolbar has previous / next change, **Copy to left** / **Copy to right** (Alt+Left / Alt+Right)
 and Refresh. Clicking a line on either side picks the change; copying replaces the other side's lines of that change in its open
 tab (one undo step there, the tab becomes unsaved; Ctrl+Z in the compare tab undoes the last copy) and the compare is redone.
 Edits made in the tabs show up when you come back to the compare tab. When comparing with the saved file, only your side takes
 changes (copying the saved lines into yours reverts that change); the file on disk is never written. If a compared tab was closed,
-copying into it is refused.
+copying into it is refused. **All to left** / **All to right** (1.6, Ctrl+Alt+Left / Ctrl+Alt+Right) do it for every change at once.
 
 ### Macros
 Ctrl+Shift+R starts and stops recording what you type and the editing keys you press (arrows, Home / End, Enter, Backspace,
@@ -293,6 +315,7 @@ in place, play, delete (asks first; it can't be undone).
 | Ctrl+Shift+R / Ctrl+Shift+P | record / play a macro |
 | F8 / Shift+F8 | next / previous difference (compare tab) |
 | Alt+Right / Alt+Left, Ctrl+Z | copy the change to the right / left, undo the last copy (compare tab) |
+| Ctrl+Alt+Right / Ctrl+Alt+Left | copy every change to the right / left (compare tab) |
 | Insert | overwrite mode |
 | F1 | the shortcuts in the info bar |
 
@@ -328,7 +351,7 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
   whatever Ctrl+D means at the time (the Keys setting).
 - No tab drag-to-reorder or tear-off windows, one window per instance, no sessions other than "the last one",
   no "file changed" detection for files on network drives that don't update timestamps.
-- Compare is line-based (no inline word highlights, no 3-way); merging copies one whole change at a time (no "copy all"), and a
+- Compare pairs lines (words are marked inside a pair, moved lines aren't recognised), no 3-way and no comparing with git; a
   copied change takes the target file's line ending for its lines. Bookmarks are per line (Enter at the start of a bookmarked line
   pushes it down with its text; deleting the line moves it to the line that takes its place).
 - Dragging selected text inside the editor isn't supported (cut / paste).
@@ -350,7 +373,7 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
 - `.\build.ps1` builds `HallowNotes.exe` (+ `HallowNotes.exe.config`, WPF's per-monitor DPI switch; the embedded `app.manifest` is
   per-monitor DPI aware v2 like Hallow Capture 1.1) with `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` (C# 5, .NET 4.8,
   WPF built in code, `Theme.xaml` loaded at runtime), and copies both into `package\`.
-- `.\build.ps1 -Tests` also builds `tests\NotesTests.exe` (`NotesTests.cs` + `NotesTests12.cs` + `NotesTests13.cs` + `NotesTests14.cs`): 1135 checks - piece table (6,000 random edits vs a StringBuilder),
+- `.\build.ps1 -Tests` also builds `tests\NotesTests.exe` (`NotesTests.cs` + `NotesTests12.cs` + `NotesTests13.cs` + ... + `NotesTests16.cs`): 1601 checks - piece table (6,000 random edits vs a StringBuilder),
   undo / redo / dirty, editing keys, several carets and column selection, every lexer on samples (+ no lexer throws in any
   state), incremental re-lex vs a fresh lex, find / replace / regex / block boundaries, encodings round trip and detection, line
   endings, diff (300 random cases vs LCS), JSON / XML, text tools and hashes, macros, session backup / restore of unsaved text,
@@ -368,7 +391,9 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
   window and the grouped menus; the bookmark tools (copy, cut, delete, paste over, remove the others, invert, mark matches; last
   lines without a break, CRLF, read-only, undo / redo with the bookmarks, 100,000 lines) through the window and the fake
   clipboard; printing's tab expansion, wrapping, rows / columns per page, pagination and header text, pages drawn in memory
-  (white paper, dark text, colours on / off), the preview's pages and switches - nothing is ever sent to a printer.
+  (white paper, dark text, colours on / off), the preview's pages and switches - nothing is ever sent to a printer; 1.6: the words marked in changed lines
+  (samples, 2,000 random pairs, the limits, their contrast in dark and light), copy all (400 random pairs each way, one undo step,
+  no file written, later typing kept, 10,000 changes), keywords per language and matches inside words (60,000 different words).
   `--only=<section>` runs one section.
   Everything it writes is inside `HALLOW_NOTES_TESTDIR` (a temp folder, refused elsewhere), the clipboard is a fake, no window is
   shown, and the folder is removed file by file.
@@ -378,7 +403,8 @@ Apps > Default apps. (Settings > "Open text files" says the same.)
   (1280 / 560), bookmarks, the save-a-macro prompt, Settings > Macros, the whole Editor page and a user-defined language; 1.3
   the word completion list (900 / 560); 1.4 the print preview (900 / 560, and without colours / line numbers), the Encoding menu,
   its Reopen with / Convert to list and a region, Search > Bookmarks, and the find panel's bookmark button (900 / 560).
-  `--snap <folder> --only14` makes just the 1.4 pictures.
+  1.6 adds the word marks in compare (1280 / 900 / 560), copy all and three word lists.
+  `--snap <folder> --only14` makes just the 1.4 pictures (`--only15`, `--only16` likewise).
 - `tools\gen-icons.ps1` copies the Font Awesome path data it needs from the sibling apps' `Icons.g.cs` (nothing downloaded);
   `tools\make-icon.ps1` draws `src\hallow.ico`.
 - Source map: `TextModel.cs` (piece table, snapshots), `Document.cs` (undo groups, files), `Encodings.cs`, `Lexers.cs` +

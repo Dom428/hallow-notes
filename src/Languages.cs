@@ -13,6 +13,20 @@ namespace HallowNotes
         public string[] Names;   // v1.2: whole file names without an extension (Dockerfile, Makefile), lower case
         public bool User;        // v1.2: from a user-defined language file
         public override string ToString() { return Name; }
+        // v1.6: its keywords, types and constants for word completion (each once; only what can be typed as a word: no -eq, no $true)
+        List<string> words;
+        public List<string> Words
+        {
+            get
+            {
+                if (words != null) return words;
+                words = new List<string>(); if (Lexer == null) return words;
+                var seen = new HashSet<string>(Lexer.AnyCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+                foreach (var w in Lexer.OwnWords) if (w.Length >= WordIndex.MinLen && w.Length <= WordIndex.MaxLen && WordIndex.IsWordChar(w[0]) && !char.IsDigit(w[0]) && seen.Add(w)) words.Add(w);
+                return words;
+            }
+        }
+        public bool AnyCase { get { return Lexer != null && Lexer.AnyCase; } }
     }
 
     public static class Languages

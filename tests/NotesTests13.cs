@@ -29,9 +29,9 @@ namespace HallowNotes.Tests
         static void CompletionTests()
         {
             EditorView.SuggestWords = true;
-            Eq(Program.Version, "1.5", "the version is 1.5");
+            Eq(Program.Version, "1.6", "the version is 1.6");
             var fv = (AssemblyFileVersionAttribute)Attribute.GetCustomAttribute(typeof(Program).Assembly, typeof(AssemblyFileVersionAttribute));
-            Eq(fv != null ? fv.Version : null, "1.5.0.0", "the file version is 1.5.0.0");
+            Eq(fv != null ? fv.Version : null, "1.6.0.0", "the file version is 1.6.0.0");
             const string Words = "applet applet applet apply apply Apple application\n";
             var other = new Document("appendix appendix appendix appendix apply apricot\n");
             // matching and order: this document's words first (most used first, then A-Z), then the other tabs' (most used first)

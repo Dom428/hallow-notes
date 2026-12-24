@@ -85,6 +85,7 @@ namespace HallowNotes
         {
             var dv = t.Diff; if (dv == null) return;
             dv.CopyRequested += toRight => { if (Active != null && Active.Diff == dv && Tabs.Contains(t)) CopyChange(toRight); };
+            dv.CopyAllRequested += toRight => { if (Active != null && Active.Diff == dv && Tabs.Contains(t)) CopyAll(toRight); };
             dv.Changed += () => { if (Active != null && Active.Diff == dv && Tabs.Contains(t)) UpdateStatus(); };
         }
         // a second window (not shown yet): where it was last time, else a little down and right of this one

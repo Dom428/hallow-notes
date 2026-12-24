@@ -3,7 +3,7 @@
 // starting with a digit). The count is made once - on a background thread from an immutable snapshot past 1M characters - and then
 // kept up to date edit by edit: just before an edit the words around it are taken out, right after it the words there now are put
 // back, so typing never rescans the file. Until a big document's count is ready (and always in large-file mode, past 20 MB) a lookup
-// reads only the 128K characters around the caret.
+// reads only the 128K characters around the caret. v1.6: the language's keywords too, and matches inside words (gUN = getUserName).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -160,47 +160,80 @@ namespace HallowNotes
         }
     }
 
+    // v1.6: also the language's own words, and matches inside words
     public static class WordComplete
     {
         public const int Max = 10;
-        // the words starting with prefix (any case; each word keeps its own): the current document's first, then the other documents';
-        // most used first. typed = the whole word at the caret: its own one use there doesn't count (a word typed once isn't offered).
-        public static List<string> Suggest(Document cur, int caret, IEnumerable<Document> others, string prefix, string typed)
+        // The words for what was typed, best kind of match first (see Rank): words starting with it, then words with a part starting
+        // with it, then words matched by the starts of their parts. Within each kind: the current document's words, the language's own
+        // words, the other documents' words - most used first, each word once.
+        // typed = the whole word at the caret: its own one use there doesn't count (a word typed once isn't offered).
+        // asked = Ctrl+Space. Without it the list stays out of the way: once a whole keyword is typed ("end", "return") only longer
+        // words from the documents are offered, and all-lower-case letters aren't tried as initials.
+        public static List<string> Suggest(Document cur, int caret, IEnumerable<Document> others, string prefix, string typed, bool asked = false)
         {
-            var res = new List<string>(); var seen = new HashSet<string>(StringComparer.Ordinal);
-            var cc = cur.Words.Counts ?? WordIndex.Window(cur.Text, caret);
-            Pick(cc, prefix, typed, res, seen);
-            if (res.Count < Max && others != null)
+            var m = new Matcher(prefix, asked);
+            var lang = cur.Lang; bool any = lang != null && lang.AnyCase;
+            var kw = lang != null ? lang.Words : new List<string>();
+            var cmp = any ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            bool whole = !asked && kw.Exists(k => string.Equals(k, prefix, cmp));
+            if (whole) m.StartsOnly = true;
+
+            var mine = new Top(); var own = new Top(); var rest = new Top();
+            foreach (var kv in cur.Words.Counts ?? WordIndex.Window(cur.Text, caret))
+            {
+                int rank = m.Rank(kv.Key); if (rank == 0) continue;
+                int n = kv.Value; if (typed != null && kv.Key == typed) n--;
+                if (n > 0) mine.Add(rank, kv.Key, n);
+            }
+            if (!whole)
+            {
+                bool upper = any && AllUpper(prefix);   // SEL offers SELECT, sel offers select
+                foreach (var k in kw)
+                {
+                    int rank = m.Rank(k); if (rank == 0 || string.Equals(k, prefix, cmp) || (typed != null && string.Equals(k, typed, cmp))) continue;
+                    own.Add(rank, upper ? k.ToUpperInvariant() : k, 0);
+                }
+            }
+            if (others != null && mine.Starting < Max)
             {
                 var all = new Dictionary<string, int>(StringComparer.Ordinal);
                 foreach (var d in others)
                 {
                     if (d == null || d == cur) continue;
                     var oc = d.Words.Counts; if (oc == null) continue;   // still counting (a big file): next time
-                    foreach (var kv in oc)
-                        if (kv.Key.Length >= prefix.Length && Starts(kv.Key, prefix) && !seen.Contains(kv.Key)) { int c; all.TryGetValue(kv.Key, out c); all[kv.Key] = c + kv.Value; }
+                    foreach (var kv in oc) if (m.Rank(kv.Key) != 0) { int c; all.TryGetValue(kv.Key, out c); all[kv.Key] = c + kv.Value; }
                 }
-                Pick(all, prefix, null, res, seen);
+                foreach (var kv in all) rest.Add(m.Rank(kv.Key), kv.Key, kv.Value);
             }
+            var res = new List<string>(); var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int rank = 1; rank <= 3; rank++)
+                foreach (var t in new[] { mine, own, rest })
+                    foreach (var e in t.Of(rank))
+                    {
+                        if (res.Count == Max) return res;
+                        if (t == own && any && res.Exists(r => string.Equals(r, e.Key, cmp))) continue;   // the document's spelling is there
+                        if (seen.Add(e.Key)) res.Add(e.Key);
+                    }
             return res;
         }
-        static void Pick(Dictionary<string, int> counts, string prefix, string typed, List<string> res, HashSet<string> seen)
+        static bool AllUpper(string s) { bool letter = false; foreach (var c in s) { if (char.IsLower(c)) return false; if (char.IsUpper(c)) letter = true; } return letter; }
+
+        // the best words of one source, per rank. It keeps twice Max: up to Max of them can turn out to be repeats
+        sealed class Top
         {
-            int room = Max - res.Count; if (room <= 0) return;
-            var top = new List<KeyValuePair<string, int>>(room + 1);
-            foreach (var kv in counts)
+            readonly List<KeyValuePair<string, int>>[] by = { null, new List<KeyValuePair<string, int>>(), new List<KeyValuePair<string, int>>(), new List<KeyValuePair<string, int>>() };
+            const int Room = Max * 2;
+            public int Starting { get { return by[1].Count; } }
+            public List<KeyValuePair<string, int>> Of(int rank) { return by[rank]; }
+            public void Add(int rank, string w, int n)
             {
-                var w = kv.Key;
-                if (w.Length < prefix.Length || !Starts(w, prefix) || seen.Contains(w)) continue;
-                int n = kv.Value; if (typed != null && w == typed) n--;
-                if (n <= 0) continue;
-                var e = new KeyValuePair<string, int>(w, n);
-                if (top.Count == room && Better(top[room - 1], e)) continue;
+                var top = by[rank]; var e = new KeyValuePair<string, int>(w, n);
+                if (top.Count == Room && Better(top[Room - 1], e)) return;
                 int at = top.Count; while (at > 0 && Better(e, top[at - 1])) at--;
                 top.Insert(at, e);
-                if (top.Count > room) top.RemoveAt(room);
+                if (top.Count > Room) top.RemoveAt(Room);
             }
-            foreach (var e in top) { res.Add(e.Key); seen.Add(e.Key); }
         }
         // a before b: used more, then alphabetical (ignoring case, then lower case first)
         static bool Better(KeyValuePair<string, int> a, KeyValuePair<string, int> b)
@@ -210,14 +243,70 @@ namespace HallowNotes
             if (c != 0) return c < 0;
             return string.CompareOrdinal(a.Key, b.Key) > 0;
         }
-        static bool Starts(string w, string p)
+
+        // ---- matching. A word's parts are its camelCase humps, snake_case pieces and digit runs: get|User|Name, max|_retry|_2
+        public static bool PartStart(string w, int i)
         {
-            for (int i = 0; i < p.Length; i++)
+            char c = w[i]; if (c == '_') return false;
+            if (i == 0) return true;
+            char p = w[i - 1];
+            if (p == '_' || char.IsDigit(c) != char.IsDigit(p)) return true;
+            if (!char.IsUpper(c)) return false;
+            return !char.IsUpper(p) || (i + 1 < w.Length && char.IsLower(w[i + 1]));   // the P of XMLParser
+        }
+        static char Low(char c) { return c < 128 ? (c >= 'A' && c <= 'Z' ? (char)(c + 32) : c) : char.ToLowerInvariant(c); }
+
+        public sealed class Matcher
+        {
+            readonly string typed, low; readonly bool parts, mixed; public bool StartsOnly;
+            int budget;
+            public Matcher(string typed, bool asked)
             {
-                char a = w[i], b = p[i];
-                if (a != b && char.ToLowerInvariant(a) != char.ToLowerInvariant(b)) return false;
+                this.typed = typed ?? ""; var lc = this.typed.ToCharArray(); bool upper = false, lower = false;
+                for (int i = 0; i < lc.Length; i++) { if (char.IsUpper(lc[i])) upper = true; else if (char.IsLower(lc[i])) lower = true; lc[i] = Low(lc[i]); }
+                low = new string(lc); mixed = upper && lower;
+                parts = this.typed.Length > 1 && (asked || upper || this.typed.IndexOf('_') > 0);
             }
-            return true;
+            // 0 no match, 1 the word starts with it, 2 one of its parts does (user in getUserName), 3 the starts of its parts spell it
+            // (gUN, geUsNa). Any case; in a mixed-case pattern a capital only stands for a capital or the start of a part.
+            // at (optional) = which letters of the word matched
+            public int Rank(string w, bool[] at = null)
+            {
+                int n = low.Length;
+                if (Same(w, 0)) { Mark(at, 0, n); return 1; }
+                if (StartsOnly || n < 2 || w.Length < n) return 0;
+                for (int i = 1; i + n <= w.Length; i++)
+                    if (Low(w[i]) == low[0] && PartStart(w, i) && Same(w, i)) { Mark(at, i, n); return 2; }
+                if (!parts) return 0;
+                budget = 400;   // odd words (aAaAaA...) give up instead of trying every split
+                return Parts(w, 0, 0, at) ? 3 : 0;
+            }
+            static void Mark(bool[] at, int from, int n) { if (at != null) for (int i = from; i < from + n; i++) at[i] = true; }
+            bool Same(string w, int from)
+            {
+                if (from + low.Length > w.Length) return false;
+                for (int i = 0; i < low.Length; i++) if (w[from + i] != typed[i] && Low(w[from + i]) != low[i]) return false;
+                return true;
+            }
+            // the pattern from q on, starting at a part of w at or after from
+            bool Parts(string w, int from, int q, bool[] at)
+            {
+                while (q < low.Length && low[q] == '_') q++;   // u_n: a _ only says "next part"
+                if (q == low.Length) return true;
+                for (int s = from; s < w.Length; s++)
+                {
+                    if (Low(w[s]) != low[q] || !PartStart(w, s)) continue;
+                    int k = s, p = q;
+                    while (true)
+                    {
+                        if (--budget < 0) return false;
+                        k++; p++;
+                        if (p == low.Length || Parts(w, k, p, at)) { Mark(at, s, k - s); return true; }
+                        if (k >= w.Length || low[p] == '_' || Low(w[k]) != low[p] || (mixed && char.IsUpper(typed[p]) && !char.IsUpper(w[k]))) break;
+                    }
+                }
+                return false;
+            }
         }
     }
 }

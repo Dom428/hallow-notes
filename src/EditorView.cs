@@ -50,7 +50,7 @@ namespace HallowNotes
     // the colours (dark / light, from the accent)
     public static class EdColors
     {
-        public static Brush Bg, Text, Gutter, GutterText, GutterCur, CurLine, Sel, SelBlur, Caret, Ws, Bracket, Find, FindCur, Added, Removed, Changed, Filler, Ruler, Bookmark;
+        public static Brush Bg, Text, Gutter, GutterText, GutterCur, CurLine, Sel, SelBlur, Caret, Ws, Bracket, Find, FindCur, Added, Removed, Changed, Filler, Ruler, Bookmark, ChangedWord, ChangedLine;
         public static Brush Pop, PopBorder, PopShadow, PopSel;   // v1.3: the word list
         public static Brush[] Tok = new Brush[32];
         // the light theme's token colours (v1.4: printing uses them whatever the look)
@@ -70,6 +70,7 @@ namespace HallowNotes
             Find = F(l ? "#55F2C14E" : "#55F2C14E"); FindCur = F(l ? "#AAF2C14E" : "#99F2C14E");
             Pop = F(l ? "#FFFFFF" : "#221C2B"); PopBorder = F(l ? "#DDD7E6" : "#3A3247"); PopShadow = F(l ? "#18000000" : "#50000000"); PopSel = F(l ? (byte)0x2E : (byte)0x40, acc);
             Added = F(l ? "#2E1E8E4F" : "#336ED28C"); Removed = F(l ? "#2EC2333F" : "#33E05A64"); Changed = F(l ? "#2E7A5CC0" : "#33A98BE0"); Filler = F(l ? "#F1EEF6" : "#1D1825");
+            ChangedWord = F(l ? "#2E7A5CC0" : "#34A98BE0"); ChangedLine = F(l ? "#7A5CC0" : "#C4ACF2");   // v1.6: on top of Changed; the line under the words
             string[] dark = { "#E6E1EF", "#C69CF4", "#7FD6E8", "#A5D98A", "#F2C46D", "#7C7591", "#E8A0C8", "#B8B2C6", "#82AAFF", "#F28B82", "#F2C46D", "#FFB38A", "#82AAFF", "#FF9E7A", "#C69CF4", "#E6C07B", "#82AAFF", "#A5D98A", "#B8B2C6" };
             string[] light = LightTok;
             var src = l ? light : dark;
@@ -98,6 +99,8 @@ namespace HallowNotes
         public Regex Highlight;            // "mark all" for the find box
         public Func<int, Brush> LineBack;  // diff colours
         public Func<int, string> LineNo;   // diff: real line numbers (null text = no number)
+        public Func<int, IList<DiffSpan>> LineWords;   // v1.6, diff: the parts of a line that differ (null = none marked)
+        public Func<int, string> LineMark;             // v1.6, diff: + - ~ at the gutter's left edge, so colour isn't the only sign
         public event Action CaretMoved, Scrolled, ZoomRequested, Rendered;
         public event Action<ContextMenuEventArgs> MenuRequested;
         public int ZoomDelta;
@@ -520,6 +523,22 @@ namespace HallowNotes
                 {
                     var row = rows[r]; double y = r * lineH;
                     if (LineBack != null) { var lb = LineBack(row.Line); if (lb != null) dc.DrawRectangle(lb, null, new Rect(gw, y, W - gw, lineH)); }
+                    if (LineWords != null)
+                    {
+                        // v1.6: the words that differ - a stronger tint and a line under them
+                        var ws = LineWords(row.Line); int at = row.Start; double cx = left - hOff; int col = 0;
+                        if (ws != null)
+                            foreach (var sp in ws)
+                            {
+                                int a = Math.Max(sp.Start, row.Start), b = Math.Min(sp.End, row.End); if (b <= a) continue;
+                                while (at < a) col += CellW(row.Text[at++], col);
+                                double x1 = cx + col * cellW; if (x1 > W) break;
+                                while (at < b) col += CellW(row.Text[at++], col);
+                                double x2 = cx + col * cellW; if (x2 < gw) continue;
+                                dc.DrawRectangle(EdColors.ChangedWord, null, new Rect(x1, y, x2 - x1, lineH));
+                                dc.DrawRectangle(EdColors.ChangedLine, null, new Rect(x1, y + lineH - 2, x2 - x1, 2));
+                            }
+                    }
                     if (HighlightLine && row.Line == caretLine && Sels.Count == 1 && Primary.Empty && LineBack == null) dc.DrawRectangle(EdColors.CurLine, null, new Rect(gw, y, W - gw, lineH));
                     // selections
                     int rs = row.LineStart + row.Start, re = row.LineStart + row.End;
@@ -570,6 +589,12 @@ namespace HallowNotes
                         if (string.IsNullOrEmpty(num)) continue;
                         double x = nw - cellW * (num.Length + 1);
                         DrawPlain(dc, num, x, r * lineH + baseline, row.Line == caretLine && LineNo == null ? EdColors.GutterCur : EdColors.GutterText, ppd);
+                    }
+                if (LineMark != null)
+                    for (int r = 0; r < rows.Count; r++)
+                    {
+                        var mk = rows[r].Sub == 0 ? LineMark(rows[r].Line) : null;
+                        if (mk != null) DrawPlain(dc, mk, Math.Round(cellW * 0.4), r * lineH + baseline, EdColors.GutterCur, ppd);
                     }
                 // v1.2: bookmarks - a small accent pill at the gutter's left edge
                 if (doc.Bookmarks.Count > 0 && LineNo == null)
@@ -644,6 +669,9 @@ namespace HallowNotes
                 doc.Lex.Tokens(row.Line, t, toks);
                 foreach (var tk in toks) for (int i = tk.Start; i < tk.Start + tk.Len && i < n; i++) kindBuf[i] = (byte)tk.Kind;
             }
+            // v1.6: a comment's quiet grey is too faint on the marked words of a compare: those letters use the operators' colour
+            var marked = LineWords != null ? LineWords(row.Line) : null;
+            if (marked != null) foreach (var sp in marked) for (int i = sp.Start; i < sp.End && i < n; i++) if (kindBuf[i] == (byte)TK.Comment) kindBuf[i] = (byte)TK.Operator;
             var glyphs = new List<ushort>(128); var adv = new List<double>(128);
             int col = 0; double runX = 0; int runKind = -1;
             double baseY = y + baseline;
@@ -913,7 +941,7 @@ namespace HallowNotes
             ApplyEdits(edits, word ? "type" : null, true);
             // v1.3: a letter / digit / _ opens (or narrows) the word list; anything else closes it
             bool open = suggest != null;
-            if (text.Length == 1 && WordIndex.IsWordChar(text[0]) && (SuggestWords || open)) ShowSuggestions(open);
+            if (text.Length == 1 && WordIndex.IsWordChar(text[0]) && (SuggestWords || open)) ShowSuggestions(open, open && suggestAsked);
             else CloseSuggestions();
         }
 
@@ -1326,7 +1354,12 @@ namespace HallowNotes
                     case Key.Down: SuggestMove(1); return true;
                     case Key.PageUp: SuggestMove(-WordComplete.Max); return true;
                     case Key.PageDown: SuggestMove(WordComplete.Max); return true;
-                    case Key.Tab: case Key.Enter: if (!shift) { AcceptSuggestion(); return true; } break;
+                    case Key.Tab: if (!shift) { AcceptSuggestion(); return true; } break;
+                    case Key.Enter:
+                        if (shift) break;
+                        // v1.6: a match only inside a word, with nothing picked: Enter is a new line as usual (Tab takes the word)
+                        if (!suggestAsked && !suggestPicked && !suggest[suggestSel].StartsWith(suggestTyped, StringComparison.OrdinalIgnoreCase)) { CloseSuggestions(); break; }
+                        AcceptSuggestion(); return true;
                     case Key.Escape: CloseSuggestions(); return true;
                 }
             }
@@ -1417,6 +1450,7 @@ namespace HallowNotes
         public static bool Playing;               // a macro is playing: no list (macros replay their keys exactly)
         public const int SuggestAfter = 3;        // letters typed before the list pops up by itself
         public Func<IEnumerable<Document>> OtherDocs;   // the open documents (the window sets it); words from these come after this one's
+        bool suggestAsked, suggestPicked; string suggestTyped = "";   // v1.6: opened by Ctrl+Space; a word was picked with the arrows
         List<string> suggest; int suggestSel, suggestFrom; Rect suggestRect = Rect.Empty; double suggestItemH = 1;
         public bool SuggestOpen { get { return suggest != null; } }
         public IList<string> Suggestions { get { return suggest != null ? suggest.AsReadOnly() : new List<string>().AsReadOnly(); } }
@@ -1424,7 +1458,9 @@ namespace HallowNotes
         public Rect SuggestRect { get { return suggestRect; } }
         public double LastSuggestMs;
         // opens the list for the word before the caret (onDemand: Ctrl+Space - any length, even none); false when there's nothing to offer
-        public bool ShowSuggestions(bool onDemand)
+        public bool ShowSuggestions(bool onDemand) { return ShowSuggestions(onDemand, onDemand); }
+        // asked: it was opened with Ctrl+Space (typing on in an open list keeps that)
+        bool ShowSuggestions(bool onDemand, bool asked)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             try
@@ -1437,8 +1473,8 @@ namespace HallowNotes
                 if (caret - a > WordIndex.MaxLen || (!onDemand && caret - a < SuggestAfter)) { Invalidate(); return false; }
                 string prefix = doc.Text.GetText(a, caret - a);
                 if (prefix.Length > 0 && char.IsDigit(prefix[0])) { Invalidate(); return false; }   // a number
-                var list = WordComplete.Suggest(doc, caret, OtherDocs != null ? OtherDocs() : null, prefix, doc.Text.GetText(a, b - a));
-                if (list.Count > 0) { suggest = list; suggestSel = 0; suggestFrom = a; }
+                var list = WordComplete.Suggest(doc, caret, OtherDocs != null ? OtherDocs() : null, prefix, doc.Text.GetText(a, b - a), asked);
+                if (list.Count > 0) { suggest = list; suggestSel = 0; suggestFrom = a; suggestTyped = prefix; suggestAsked = asked; suggestPicked = false; }
                 Invalidate();
                 return suggest != null;
             }
@@ -1448,6 +1484,7 @@ namespace HallowNotes
         public void SuggestMove(int by)
         {
             if (suggest == null) return;
+            suggestPicked = true;
             suggestSel = Math.Max(0, Math.Min(suggest.Count - 1, suggestSel + by));
             RenderPopup();
         }
@@ -1486,15 +1523,18 @@ namespace HallowNotes
                 var r = new Rect(x, y, w, h); suggestRect = r; suggestItemH = itemH;
                 dc.DrawRoundedRectangle(EdColors.PopShadow, null, new Rect(x - 1, y + 1, w + 2, h + 3), 8, 8);
                 dc.DrawRoundedRectangle(EdColors.Pop, new Pen(EdColors.PopBorder, 1), r, 7, 7);
-                int typed = Math.Max(0, Math.Min(Caret - suggestFrom, WordIndex.MaxLen));
+                var match = new WordComplete.Matcher(suggestTyped, suggestAsked);
                 for (int i = 0; i < suggest.Count; i++)
                 {
                     double iy = y + padY + i * itemH;
                     if (i == suggestSel) dc.DrawRoundedRectangle(EdColors.PopSel, null, new Rect(x + 4, iy, w - 8, itemH), 5, 5);
-                    var s = suggest[i]; int k = Math.Min(typed, s.Length);
+                    var s = suggest[i]; var on = new bool[s.Length]; match.Rank(s, on);
                     double by = Math.Round(iy + (itemH - lineH) / 2 + baseline);
-                    DrawPlain(dc, s.Substring(0, k), x + padX, by, EdColors.Caret, ppd);          // what was typed, in the accent
-                    DrawPlain(dc, s.Substring(k), x + padX + Cells(s, 0, k) * cellW, by, EdColors.Text, ppd);
+                    for (int k = 0, e; k < s.Length; k = e)   // the letters that were typed, in the accent
+                    {
+                        for (e = k + 1; e < s.Length && on[e] == on[k]; ) e++;
+                        DrawPlain(dc, s.Substring(k, e - k), x + padX + Cells(s, 0, k) * cellW, by, on[k] ? EdColors.Caret : EdColors.Text, ppd);
+                    }
                 }
             }
         }

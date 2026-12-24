@@ -113,7 +113,7 @@ namespace HallowNotes
                     Ui.Small("Off: Notepad++'s keys - Ctrl+D duplicates the line and Ctrl+Shift+D selects the next match."))),
                 Ui.Card(Stack(Ui.Label("WORD COMPLETION"),
                     Ui.Switch("Suggest words as I type", S.SuggestWords, b => { S.SuggestWords = b; Changed(); }),
-                    Ui.Small("After 3 letters, a list of words already in your open tabs (this one first). Up / Down to pick, Tab or Enter to use it, Esc to close. Ctrl+Space shows it any time, on or off. It all stays on this PC."))),
+                    Ui.Small("After 3 letters, a list of words already in your open tabs (this one first) and the language's keywords. It also looks inside words: gUN finds getUserName. Up / Down to pick, Tab or Enter to use it, Esc to close. Ctrl+Space shows it any time, on or off. It all stays on this PC."))),
                 Ui.Card(Stack(Ui.Label("USER-DEFINED LANGUAGES"),
                     Ui.Small(UserLangText()),
                     WithButtons(Ui.Btn("New language", "Make an example language file and open it", () => { w.NewUserLanguage(); Close(); }), Paths.TestMode || Snap.On ? null : Ui.Btn("Languages folder", null, () => { try { Directory.CreateDirectory(Languages.UserDir); Process.Start("explorer.exe", "\"" + Languages.UserDir + "\""); } catch { } })))),

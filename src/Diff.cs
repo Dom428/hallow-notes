@@ -1,6 +1,7 @@
 // Hallow Notes - compare two texts line by line: Myers' O(ND) diff in linear space (the "middle snake" split), then the two sides
 // lined up with blank filler rows so equal lines sit next to each other, and a side-by-side view of two read-only editors that
-// scroll together; v1.2: copy a change to the other side (merge) into the open documents.
+// scroll together; v1.2: copy a change to the other side (merge) into the open documents; v1.6: the words that differ inside a
+// changed row (WordDiff), + - ~ marks, and copying every change at once.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -119,11 +120,13 @@ namespace HallowNotes
         public readonly Document LeftDoc, RightDoc;   // v1.2: the open documents compared (null = a fixed text, like the saved file on disk)
         readonly string leftFixed, rightFixed;
         List<string> ll, rl; int leftVer = -1, rightVer = -1;
-        readonly Stack<Document> merged = new Stack<Document>();
+        class Copy { public Document Doc; public object Edit; }
+        readonly Stack<Copy> merged = new Stack<Copy>();
+        readonly Dictionary<int, WordSpans> words = new Dictionary<int, WordSpans>();   // v1.6: per changed row, made when it's drawn
         readonly ScrollBar vbar = new ScrollBar { Orientation = Orientation.Vertical };
         bool syncing; int curRow;
         public readonly TextBlock Summary = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(6, 0, 10, 0) };
-        public Button ToLeftBtn, ToRightBtn;
+        public Button ToLeftBtn, ToRightBtn, AllLeftBtn, AllRightBtn;
         public event Action Changed;   // after a copy or a refresh (the window updates its status bar)
 
         public DiffView(string leftName, string leftText, string rightName, string rightText, string fontFamily, double fontSize)
@@ -137,6 +140,9 @@ namespace HallowNotes
             R.LineBack = i => i < Result.Rows.Count ? Back(Result.Rows[i].Kind, false) : null;
             L.LineNo = i => i < Result.Rows.Count && Result.Rows[i].Left >= 0 ? (Result.Rows[i].Left + 1).ToString() : null;
             R.LineNo = i => i < Result.Rows.Count && Result.Rows[i].Right >= 0 ? (Result.Rows[i].Right + 1).ToString() : null;
+            L.LineWords = i => { var w = WordsOf(i); return w != null ? w.Left : null; };
+            R.LineWords = i => { var w = WordsOf(i); return w != null ? w.Right : null; };
+            L.LineMark = i => MarkOf(i, true); R.LineMark = i => MarkOf(i, false);
             Build(leftText, rightText);
 
             ColumnDefinitions.Add(new ColumnDefinition()); ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) }); ColumnDefinitions.Add(new ColumnDefinition()); ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -163,11 +169,31 @@ namespace HallowNotes
         }
         public int CurrentRow { get { return curRow; } }
 
+        // v1.6: what differs inside a changed row (null = the whole line: not a changed row, too long, or too little in common)
+        public WordSpans WordsOf(int row)
+        {
+            if (row < 0 || row >= Result.Rows.Count || Result.Rows[row].Kind != DiffKind.Changed) return null;
+            WordSpans w; if (!words.TryGetValue(row, out w)) { w = WordDiff.Row(ll[Result.Rows[row].Left], rl[Result.Rows[row].Right]); words[row] = w; }
+            return w;
+        }
+        // the sign in the gutter: - only on the left, + only on the right, ~ changed
+        public string MarkOf(int row, bool left)
+        {
+            if (row < 0 || row >= Result.Rows.Count) return null;
+            switch (Result.Rows[row].Kind)
+            {
+                case DiffKind.Removed: return left ? "-" : null;
+                case DiffKind.Added: return left ? null : "+";
+                case DiffKind.Changed: return "~";
+            }
+            return null;
+        }
+
         // (re)computes the diff and the two lined-up texts
         void Build(string leftText, string rightText)
         {
             ll = Myers.SplitLines(leftText); rl = Myers.SplitLines(rightText);
-            Result = Myers.Lines(ll, rl, false);
+            Result = Myers.Lines(ll, rl, false); words.Clear();
             var lsb = new StringBuilder(); var rsb = new StringBuilder();
             var rows = Result.Rows;
             for (int k = 0; k < rows.Count; k++)
@@ -211,8 +237,10 @@ namespace HallowNotes
             var next = Ui.Ghost("Next", "Next change (F8)", () => Go(true), true);
             ToLeftBtn = Ui.Ghost("Copy to left", LeftDoc != null ? "Copy this change to the left side (Alt+Left)" : "The left side is the saved file - it can't be changed here", () => { var h = CopyRequested; if (h != null) h(false); });
             ToRightBtn = Ui.Ghost("Copy to right", RightDoc != null ? "Copy this change to the right side (Alt+Right)" : "The right side is the saved file - it can't be changed here", () => { var h = CopyRequested; if (h != null) h(true); });
+            AllLeftBtn = Ui.Ghost("All to left", LeftDoc != null ? "Copy every change to the left side, as one undo step (Ctrl+Alt+Left)" : "The left side is the saved file - it can't be changed here", () => { var h = CopyAllRequested; if (h != null) h(false); });
+            AllRightBtn = Ui.Ghost("All to right", RightDoc != null ? "Copy every change to the right side, as one undo step (Ctrl+Alt+Right)" : "The right side is the saved file - it can't be changed here", () => { var h = CopyAllRequested; if (h != null) h(true); });
             var refresh = Ui.Ghost("Refresh", "Compare again", Refresh, true);
-            foreach (var x in new[] { prev, next, ToLeftBtn, ToRightBtn, refresh }) { x.Margin = new Thickness(2, 0, 0, 0); right.Children.Add(x); }
+            foreach (var x in new[] { prev, next, ToLeftBtn, ToRightBtn, AllLeftBtn, AllRightBtn, refresh }) { x.Margin = new Thickness(2, 0, 0, 0); right.Children.Add(x); }
             DockPanel.SetDock(right, Dock.Right); bar.Children.Add(right);
             Summary.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             bar.Children.Add(Summary);
@@ -220,12 +248,14 @@ namespace HallowNotes
             UpdateBar();
         }
         public event Action<bool> CopyRequested;   // the window checks the target tab is still open, then calls CopyChange
+        public event Action<bool> CopyAllRequested;   // v1.6: the same for CopyAll
         void UpdateBar()
         {
             if (ToLeftBtn == null) return;
             bool any = !Result.Identical;
             ToLeftBtn.IsEnabled = any && LeftDoc != null && !LeftDoc.ReadOnly; ToRightBtn.IsEnabled = any && RightDoc != null && !RightDoc.ReadOnly;
-            ToolTipService.SetShowOnDisabled(ToLeftBtn, true); ToolTipService.SetShowOnDisabled(ToRightBtn, true);
+            AllLeftBtn.IsEnabled = ToLeftBtn.IsEnabled; AllRightBtn.IsEnabled = ToRightBtn.IsEnabled;
+            foreach (var b in new[] { ToLeftBtn, ToRightBtn, AllLeftBtn, AllRightBtn }) ToolTipService.SetShowOnDisabled(b, true);
         }
         void AddHeader(string name, int col)
         {
@@ -265,14 +295,60 @@ namespace HallowNotes
         public string CopyChange(bool toRight)
         {
             var target = toRight ? RightDoc : LeftDoc;
-            if (target == null) return "The " + (toRight ? "right" : "left") + " side is the saved file - it can't be changed here.";
-            if (target.ReadOnly) return target.Name + " is read-only.";
+            var no = CantCopy(target, toRight); if (no != null) return no;
             RefreshIfChanged();
             var rows = Result.Rows;
             int cur = Math.Min(curRow, rows.Count - 1);
             if (cur < 0 || rows[cur].Kind == DiffKind.Same) return "Put the caret on a change first (F8 jumps to the next one).";
             int a = cur; while (a > 0 && rows[a - 1].Kind != DiffKind.Same) a--;
             int b = cur; while (b + 1 < rows.Count && rows[b + 1].Kind != DiffKind.Same) b++;
+            var before = target.LastEdit;
+            CopyRows(target, toRight, a, b);
+            Remember(target, before);
+            curRow = a;
+            Refresh();
+            return null;
+        }
+        // for Ctrl+Z here: which edit of which document the copy was
+        void Remember(Document d, object before) { if (d.LastEdit != before) merged.Push(new Copy { Doc = d, Edit = d.LastEdit }); }
+        string CantCopy(Document target, bool toRight)
+        {
+            if (target == null) return "The " + (toRight ? "right" : "left") + " side is the saved file - it can't be changed here.";
+            return target.ReadOnly ? target.Name + " is read-only." : null;
+        }
+        // v1.6: every change to one side, as one undo step there (like CopyChange it only changes the open tab, never a file). From the
+        // last change up, so the line numbers of the ones above stay right; lines that are the same aren't touched.
+        public string CopyAll(bool toRight)
+        {
+            var target = toRight ? RightDoc : LeftDoc;
+            var no = CantCopy(target, toRight); if (no != null) return no;
+            RefreshIfChanged();
+            if (Result.Identical) return "The two sides are the same - nothing to copy.";
+            var rows = Result.Rows; var before = target.LastEdit;
+            // the bookmarks stay with their rows: afterwards a row has the line number it has on the other side (none there = gone)
+            var marks = new List<int>(target.Bookmarks); var kept = new List<int>();
+            if (marks.Count > 0) foreach (var r in rows) { int t = toRight ? r.Right : r.Left, o = toRight ? r.Left : r.Right; if (t >= 0 && o >= 0 && target.HasBookmark(t)) kept.Add(o); }
+            target.BeginGroup(null, null);
+            try
+            {
+                for (int b = rows.Count - 1; b >= 0; b--)
+                {
+                    if (rows[b].Kind == DiffKind.Same) continue;
+                    int a = b; while (a > 0 && rows[a - 1].Kind != DiffKind.Same) a--;
+                    CopyRows(target, toRight, a, b); b = a;
+                }
+                if (marks.Count > 0) target.GroupBookmarks(marks, kept);
+            }
+            finally { target.EndGroup(null); }
+            if (marks.Count > 0) target.SetBookmarks(kept);
+            Remember(target, before);
+            Refresh();
+            return null;
+        }
+        // the rows a..b (one whole change) of the other side over the target's
+        void CopyRows(Document target, bool toRight, int a, int b)
+        {
+            var rows = Result.Rows;
             var src = new List<string>(); int tStart = -1, tCount = 0;
             for (int k = a; k <= b; k++)
             {
@@ -288,17 +364,17 @@ namespace HallowNotes
                 tStart = prev + 1;
             }
             ReplaceLines(target, tStart, tCount, src);
-            merged.Push(target);
-            curRow = a;
-            Refresh();
-            return null;
         }
         public int MergeCount { get { return merged.Count; } }
         // Ctrl+Z in the compare tab: undoes the last copy in the document it went to
         public string UndoMerge()
         {
+            // v1.6: only the copy itself - never typing done in that tab since. Copies already undone there are forgotten.
+            while (merged.Count > 0 && !merged.Peek().Doc.HasEdit(merged.Peek().Edit)) merged.Pop();
             if (merged.Count == 0) return "Nothing to undo here.";
-            var d = merged.Pop(); d.Undo(); Refresh();
+            var c = merged.Peek();
+            if (c.Doc.LastEdit != c.Edit) return c.Doc.Name + " was edited after the copy - press Ctrl+Z in its tab to undo that first.";
+            merged.Pop(); c.Doc.Undo(); Refresh();
             return null;
         }
         // replaces count lines from line start of d with lines (one undo step); lines past the end are appended

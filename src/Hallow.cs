@@ -208,7 +208,7 @@ namespace HallowNotes
         public static Button Ghost(string label, string tip, Action click, bool iconOnly = false) { var b = new Button { Content = label, ToolTip = tip, Focusable = false }; b.SetResourceReference(FrameworkElement.StyleProperty, "Ghost"); if (iconOnly) { b.Tag = "icon"; b.Padding = new Thickness(8); } if (click != null) b.Click += (s, e) => click(); return b; }
         public static CheckBox Switch(string text, bool on, Action<bool> changed)
         {
-            var c = new CheckBox { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, IsChecked = on, Style = St("Switch"), Margin = new Thickness(0, 4, 0, 4) };
+            var c = new SwitchBox { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, IsChecked = on, Style = St("Switch"), Margin = new Thickness(0, 4, 0, 4) };
             c.Click += (s, e) => { if (changed != null) changed(c.IsChecked == true); };
             return c;
         }

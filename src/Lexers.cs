@@ -15,6 +15,9 @@ namespace HallowNotes
         public abstract int Lex(string s, int state, List<Tok> t);
         // v1.5: is a line that starts in this state inside something spanning lines (a comment, a string, a code fence)? - folding
         public virtual bool InSpan(int state) { return state != 0; }
+        // v1.6: the language's own words (keywords, types, constants) as it writes them - word completion
+        public virtual IEnumerable<string> OwnWords { get { return new string[0]; } }
+        public virtual bool AnyCase { get { return false; } }   // SELECT = select
         protected static void Add(List<Tok> t, int s, int e, TK k) { if (t != null && e > s) t.Add(new Tok(s, e - s, k)); }
         protected static bool IsIdStart(char c) { return char.IsLetter(c) || c == '_'; }
         protected static bool IsId(char c) { return char.IsLetterOrDigit(c) || c == '_'; }
@@ -57,9 +60,12 @@ namespace HallowNotes
         public string Quotes = "\"'"; public char Escape = '\\';
         public string Operators = "+-*/%=<>!&|^~?:";
 
-        public CLexer Kw(string words) { foreach (var w in words.Split(new[] { ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)) Keywords.Add(CaseInsensitive ? w.ToLowerInvariant() : w); return this; }
-        public CLexer Ty(string words) { foreach (var w in words.Split(new[] { ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)) Types.Add(CaseInsensitive ? w.ToLowerInvariant() : w); return this; }
-        public CLexer Co(string words) { foreach (var w in words.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)) Constants.Add(CaseInsensitive ? w.ToLowerInvariant() : w); return this; }
+        readonly List<string> own = new List<string>();
+        public override IEnumerable<string> OwnWords { get { return own; } }
+        public override bool AnyCase { get { return CaseInsensitive; } }
+        public CLexer Kw(string words) { foreach (var w in words.Split(new[] { ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)) { own.Add(w); Keywords.Add(CaseInsensitive ? w.ToLowerInvariant() : w); } return this; }
+        public CLexer Ty(string words) { foreach (var w in words.Split(new[] { ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)) { own.Add(w); Types.Add(CaseInsensitive ? w.ToLowerInvariant() : w); } return this; }
+        public CLexer Co(string words) { foreach (var w in words.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)) { own.Add(w); Constants.Add(CaseInsensitive ? w.ToLowerInvariant() : w); } return this; }
 
         int Close(string s, int i, string close, char esc, bool doubled)
         {
@@ -241,6 +247,7 @@ namespace HallowNotes
     // mode 0 selectors, 1 inside { }, 2 / 3 a comment that started in 0 / 1
     public class CssLexer : Lexer
     {
+        public override IEnumerable<string> OwnWords { get { return Words; } }
         public override bool InSpan(int state) { return (state & 3) >= 2; }   // in a comment (the rest of the state is the block depth)
         static readonly HashSet<string> Words = new HashSet<string> { "important", "inherit", "initial", "unset", "none", "auto" };
         public override int Lex(string s, int state, List<Tok> t)
@@ -421,6 +428,8 @@ namespace HallowNotes
     // ---- Windows batch files (stateless)
     public class BatchLexer : Lexer
     {
+        public override IEnumerable<string> OwnWords { get { return Kw; } }
+        public override bool AnyCase { get { return true; } }
         static readonly HashSet<string> Kw = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "echo", "set", "if", "else", "goto", "call", "for", "in", "do", "exit", "not", "exist", "defined", "errorlevel", "setlocal", "endlocal", "shift", "pushd", "popd",
             "cd", "chdir", "start", "pause", "cls", "copy", "move", "del", "erase", "mkdir", "md", "rmdir", "rd", "type", "title", "ren", "rename", "equ", "neq", "lss", "leq", "gtr", "geq",
