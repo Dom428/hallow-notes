@@ -21,7 +21,7 @@ namespace HallowNotes
     public class Tab
     {
         public Document Doc; public ViewState S1, S2; public DiffView Diff;
-        public Border Header, Dot, Under; public TextBlock Title; public Button Close;
+        public Border Header, Dot; public TextBlock Title; public Button Close;
         public bool AskedAboutDisk;
         public Action DirtyHandler;   // v1.5: the window it's in listens to its document (moved when the tab moves)
         public string Name { get { return Diff != null ? "Compare: " + Path.GetFileName(Diff.LeftName) + " / " + Path.GetFileName(Diff.RightName) : Doc.Name; } }
@@ -91,8 +91,8 @@ namespace HallowNotes
         static void Res(FrameworkElement e, DependencyProperty p, string key) { e.SetResourceReference(p, key); }
 
         // ================================================================ layout
-        // v1.1 (the Hallow Hub look): one calm chrome surface for the menu and the tabs, no lines between the parts, text tabs
-        // with the accent underline, three quiet buttons on the right (find, more, settings); menus that don't fit fold into "More"
+        // v1.1 (the Hallow Hub look): one calm chrome surface for the menu and the tabs, no lines between the parts, round tabs
+        // (v1.7: the open one is filled), three quiet buttons on the right (find, more, settings); menus that don't fit fold into "More"
         Border topBar, tabBar; Button moreBtn;
         void Build()
         {
@@ -114,14 +114,14 @@ namespace HallowNotes
             // tabs
             tabScroll.Content = tabStrip;
             tabScroll.PreviewMouseWheel += (o, e) => { tabScroll.ScrollToHorizontalOffset(tabScroll.HorizontalOffset - e.Delta); e.Handled = true; };
-            var newBtn = Ui.Ghost("New tab", "New tab (Ctrl+N)", () => NewTab(), true); newBtn.Margin = new Thickness(2, 0, 0, 2); newBtn.VerticalAlignment = VerticalAlignment.Center;
+            var newBtn = Ui.Ghost("New tab", "New tab (Ctrl+N)", () => NewTab(), true); newBtn.Margin = new Thickness(2, 0, 0, 0); newBtn.VerticalAlignment = VerticalAlignment.Center;
             // every tab in a list (when there are more than fit)
-            var listBtn = Ui.Ghost("All tabs", "All tabs", null, true); listBtn.Margin = new Thickness(4, 0, 0, 2); listBtn.VerticalAlignment = VerticalAlignment.Center;
+            var listBtn = Ui.Ghost("All tabs", "All tabs", null, true); listBtn.Margin = new Thickness(4, 0, 0, 0); listBtn.VerticalAlignment = VerticalAlignment.Center;
             listBtn.Click += (o, e) => PopMenuBelow(listBtn, Tabs.Select(t => { var tt = t; return Item((t.Doc != null && t.Doc.IsDirty && t.Diff == null ? "● " : "") + t.Name, () => Activate(tt), t == Active); }).ToArray());
             var tabRow = new DockPanel();
             DockPanel.SetDock(newBtn, Dock.Right); tabRow.Children.Add(newBtn);
             DockPanel.SetDock(listBtn, Dock.Right); tabRow.Children.Add(listBtn); tabRow.Children.Add(tabScroll);
-            tabBar = new Border { Child = tabRow, Padding = new Thickness(8, 2, 8, 0) };
+            tabBar = new Border { Child = tabRow, Padding = new Thickness(8, 1, 8, 3) };
             WireTabDrag();   // v1.5: drag to reorder / out to a new window
             Res(tabBar, Border.BackgroundProperty, "Chrome");
             DockPanel.SetDock(tabBar, Dock.Top); root.Children.Add(tabBar);
@@ -136,7 +136,7 @@ namespace HallowNotes
             DockPanel.SetDock(infoIcon, Dock.Left); ig.Children.Add(infoIcon);
             DockPanel.SetDock(infoButtons, Dock.Right); ig.Children.Add(infoButtons);
             ig.Children.Add(infoText);
-            infoBar.Child = ig;
+            infoBar.Child = ig; infoBar.CornerRadius = new CornerRadius(12); infoBar.Margin = new Thickness(8, 0, 8, 4);
             Res(infoBar, Border.BackgroundProperty, "PanelHi"); Res(infoText, TextBlock.ForegroundProperty, "Text");
             DockPanel.SetDock(infoBar, Dock.Top); root.Children.Add(infoBar);
             // editors
@@ -278,7 +278,7 @@ namespace HallowNotes
         void UnwireTab(Tab t) { if (t.Doc != null && t.DirtyHandler != null) t.Doc.DirtyChanged -= t.DirtyHandler; t.DirtyHandler = null; }
         void MakeHeader(Tab t)
         {
-            // v1.1: a text tab - the name, a dot while unsaved, the close button on the open tab and under the mouse, the accent underline
+            // v1.7: a round tab, filled when it's the open one - the name, a dot while unsaved, the close button on the open tab and under the mouse
             var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 6, 0) };
             var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
             if (t.Diff != null)
@@ -292,16 +292,14 @@ namespace HallowNotes
             close.SetResourceReference(StyleProperty, "Ghost");
             close.Click += (o, e) => { CloseTab(t, true); e.Handled = true; };
             sp.Children.Insert(0, dot); sp.Children.Add(title); sp.Children.Add(close);
-            var under = new Border { Height = 2, CornerRadius = new CornerRadius(1), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10, 0, 10, 0), Background = Brushes.Transparent };
-            var g = new Grid(); g.Children.Add(sp); g.Children.Add(under);
-            var b = new Border { Child = g, Height = 34, Margin = new Thickness(0, 0, 2, 0), CornerRadius = new CornerRadius(6, 6, 0, 0), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            var b = new Border { Child = sp, Height = 32, Margin = new Thickness(0, 0, 2, 0), CornerRadius = new CornerRadius(12), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             b.MouseLeftButtonDown += (o, e) => { Activate(t); StartTabDrag(t, e); e.Handled = true; };
             b.MouseUp += (o, e) => { if (e.ChangedButton == MouseButton.Middle) { CloseTab(t, true); e.Handled = true; } };
             b.MouseEnter += (o, e) => UpdateHeader(t);
             b.MouseLeave += (o, e) => UpdateHeader(t);
             b.ContextMenu = new ContextMenu();
             b.ContextMenuOpening += (o, e) => TabMenu(t, b.ContextMenu);
-            t.Header = b; t.Title = title; t.Dot = dot; t.Close = close; t.Under = under;
+            t.Header = b; t.Title = title; t.Dot = dot; t.Close = close;
             UpdateHeader(t);
         }
         public void TabMenu(Tab t, ContextMenu cm)
@@ -332,11 +330,11 @@ namespace HallowNotes
             t.Dot.Visibility = t.Doc != null && t.Doc.IsDirty && t.Diff == null ? Visibility.Visible : Visibility.Collapsed;
             bool hover = t.Header.IsMouseOver;
             t.Close.Visibility = act || hover ? Visibility.Visible : Visibility.Hidden;   // hidden keeps the tab's width
-            if (act) { t.Header.Background = Brushes.Transparent; t.Under.SetResourceReference(Border.BackgroundProperty, "AccentText"); t.Title.SetResourceReference(TextBlock.ForegroundProperty, "Text"); t.Dot.SetResourceReference(Border.BackgroundProperty, "Text"); t.Title.FontWeight = FontWeights.SemiBold; }
+            if (act) { t.Header.SetResourceReference(Border.BackgroundProperty, "PanelHi"); t.Title.SetResourceReference(TextBlock.ForegroundProperty, "Text"); t.Dot.SetResourceReference(Border.BackgroundProperty, "Text"); t.Title.FontWeight = FontWeights.SemiBold; }
             else
             {
                 if (hover) t.Header.SetResourceReference(Border.BackgroundProperty, "HoverBg"); else t.Header.Background = Brushes.Transparent;
-                t.Under.Background = Brushes.Transparent; t.Title.SetResourceReference(TextBlock.ForegroundProperty, hover ? "Text" : "Muted"); t.Dot.SetResourceReference(Border.BackgroundProperty, "Muted"); t.Title.FontWeight = FontWeights.Normal;
+                t.Title.SetResourceReference(TextBlock.ForegroundProperty, hover ? "Text" : "Muted"); t.Dot.SetResourceReference(Border.BackgroundProperty, "Muted"); t.Title.FontWeight = FontWeights.Normal;
             }
         }
 

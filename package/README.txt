@@ -1,9 +1,13 @@
-Hallow Notes 1.6 - a fast text and code editor for Windows 11 (part of the Hallow family)
+Hallow Notes 1.7 - a fast text and code editor for Windows 11 (part of the Hallow family)
 
 INSTALL: double-click INSTALL.bat. It copies Hallow Notes to %LOCALAPPDATA%\Programs\Hallow Notes (no admin), adds Start menu and
 Desktop shortcuts and a Windows Settings > Apps entry. Nothing else on your PC is changed.
 
-WHAT'S NEW IN 1.6
+WHAT'S NEW IN 1.7
+- A calmer look: neutral greys, rounder corners, filled round tabs, and find, results and messages as round cards.
+  Everything works as before, and code keeps its syntax colours.
+
+NEW IN 1.6
 - Compare marks the words that differ inside a changed line (a stronger tint and a line under them), and the gutter shows
   ~ changed, - only on the left, + only on the right.
 - Compare: All to left / All to right (Ctrl+Alt+Left / Ctrl+Alt+Right) copies every change into the other open tab as one

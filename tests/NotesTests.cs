@@ -51,6 +51,7 @@ namespace HallowNotes.Tests
                 Kv("encodings14", Encodings14), Kv("bookmarks14", Bookmarks14), Kv("print14", Print14),
                 Kv("linemap15", LineMap15), Kv("folds15", FoldRanges15), Kv("foldedits15", FoldEdits15), Kv("foldview15", FoldView15), Kv("tabs15", TabMove15), Kv("session15", Session15), Kv("foldbig15", FoldBig15),
                 Kv("worddiff16", WordDiff16), Kv("copyall16", CopyAll16), Kv("keywords16", Keywords16), Kv("humps16", Humps16),
+                Kv("look17", Look17),
                 Kv("typing", TypingLatency), Kv("big", BigFile) };
             foreach (var s in sections)
             {
@@ -866,9 +867,9 @@ namespace HallowNotes.Tests
             var more = w.MoreItems().Where(x => x != null).Select(x => ((string)x.Header).Replace("_", "")).ToList();
             Ok(narrow.All(more.Contains) && more.Contains("Split view") && more.Contains("Word wrap"), "More holds the folded menus and the handy switches");
             Ok(w.Tabs.Count > 1 && w.Active.Close.Visibility == Visibility.Visible && w.Tabs.Where(x => x != w.Active).All(x => x.Close.Visibility == Visibility.Hidden), "only the open tab shows its close button");
-            Ok(w.Tabs.Where(x => x != w.Active).All(x => x.Under.Background == Brushes.Transparent), "only the open tab is underlined");
+            Ok(w.Active.Header.Background != Brushes.Transparent && w.Tabs.Where(x => x != w.Active).All(x => x.Header.Background == Brushes.Transparent), "only the open tab is filled");
             w.Quit();
-            Ok(Accent.Themed("<x C=\"#1E1927\"/>").Contains("#1E1927") && Look.Swap("#1E1927 #CFC8DC", Pal.Map) == Look.LBg + " #3D3649", "the chrome and ghost colours have light twins");
+            Ok(Accent.Themed("<x C=\"#0F1114\"/>").Contains("#0F1114") && Look.Swap("#0F1114 #C8CCD3", Pal.Map) == Look.LBg + " #363B44", "the chrome and ghost colours have light twins");
         }
 
         // ================================================================ pipe and status.json

@@ -10,6 +10,9 @@ third-party libraries; built with the C# compiler that ships with Windows. Part 
 It's a normal windowed app with no tray icon. The first `HallowNotes.exe` owns the window and answers the family pipe; starting
 it again (`HallowNotes.exe file.txt:120`, "Open with", drag and drop) hands the file to that window as a new tab.
 
+**New in 1.7: a calmer look.** Neutral greys, rounder corners, filled round tabs, and find, results and messages as round cards.
+Everything works as before, and code keeps its syntax colours.
+
 **New in 1.6:**
 - **Compare marks the words that differ**: inside a changed line, the words (or spaces) that aren't the same get a stronger tint
   and a line under them. Very long lines, and lines with little in common, are still coloured whole. The gutter has a sign beside

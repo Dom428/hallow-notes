@@ -355,7 +355,7 @@ namespace HallowNotes
         Border BuildFind()
         {
             // v1.1: calmer - quiet option chips, arrow buttons for previous / next, ghost buttons; "Find all" is the one accent button
-            var grid = new Grid { Margin = new Thickness(16, 10, 10, 10) };
+            var grid = new Grid { Margin = new Thickness(10, 7, 2, 7) };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             for (int i = 0; i < 3; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Func<string, TextBlock> label = s => { var t = new TextBlock { Text = s, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), FontSize = 12 }; t.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); return t; };
@@ -406,8 +406,8 @@ namespace HallowNotes
             b2.Children.Add(subBtn); b2.Children.Add(all);
             Grid.SetRow(b2, 2); Grid.SetColumn(b2, 2); grid.Children.Add(b2);
             filesRow = r2;
-            findPanel = new Border { Child = grid, Visibility = Visibility.Collapsed };
-            Res(findPanel, Border.BackgroundProperty, "Chrome");
+            findPanel = new Border { Child = grid, Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(16), Margin = new Thickness(8, 4, 8, 0) };   // v1.7: a round card
+            Res(findPanel, Border.BackgroundProperty, "Panel");
             folderBox.Text = S.LastFindFolder; maskBox.Text = S.LastFindMask;
             // live search while typing
             findBox.TextChanged += (o, e) => { ReadFind(); if (findMode != "files") Incremental(); };
@@ -572,7 +572,7 @@ namespace HallowNotes
             resultsList.ItemTemplate = new DataTemplate { VisualTree = tb };
             var item = new Style(typeof(ListBoxItem));
             var tpl = new ControlTemplate(typeof(ListBoxItem));
-            var bd = new FrameworkElementFactory(typeof(Border), "b"); bd.SetValue(Border.BackgroundProperty, Brushes.Transparent); bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+            var bd = new FrameworkElementFactory(typeof(Border), "b"); bd.SetValue(Border.BackgroundProperty, Brushes.Transparent); bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
             bd.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
             tpl.VisualTree = bd;
             var selT = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true }; selT.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("SelBg"), "b")); tpl.Triggers.Add(selT);
@@ -583,8 +583,8 @@ namespace HallowNotes
             resultsList.KeyDown += (o, e) => { if (e.Key == Key.Enter) { OpenResult(); e.Handled = true; } };
             dp.Children.Add(resultsList);
             resultsList.Margin = new Thickness(6, 0, 6, 6);
-            resultsPanel = new Border { Child = dp, Height = 220, Visibility = Visibility.Collapsed };
-            Res(resultsPanel, Border.BackgroundProperty, "Chrome");
+            resultsPanel = new Border { Child = dp, Height = 220, Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(16), Margin = new Thickness(8, 4, 8, 0) };
+            Res(resultsPanel, Border.BackgroundProperty, "Panel");
             return resultsPanel;
         }
         void OpenResult()
@@ -640,7 +640,7 @@ namespace HallowNotes
             goToBox = Field(160);
             var sp = new StackPanel { Orientation = Orientation.Horizontal }; sp.Children.Add(goToLabel); sp.Children.Add(goToBox);
             // v1.1: a calm floating card (no frame), a little below the tabs
-            goTo = new Border { Child = sp, Padding = new Thickness(16, 10, 12, 10), Margin = new Thickness(0, 10, 0, 0), CornerRadius = new CornerRadius(10), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
+            goTo = new Border { Child = sp, Padding = new Thickness(16, 10, 12, 10), Margin = new Thickness(0, 10, 0, 0), CornerRadius = new CornerRadius(16), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
             Res(goTo, Border.BackgroundProperty, "PanelHi");
             goTo.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, Opacity = 0.25, ShadowDepth = 2 };
             Grid.SetColumnSpan(goTo, 3); editorArea.Children.Add(goTo);

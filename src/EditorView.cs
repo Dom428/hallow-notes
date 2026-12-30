@@ -54,24 +54,24 @@ namespace HallowNotes
         public static Brush Pop, PopBorder, PopShadow, PopSel;   // v1.3: the word list
         public static Brush[] Tok = new Brush[32];
         // the light theme's token colours (v1.4: printing uses them whatever the look)
-        public static readonly string[] LightTok = { "#1E1A26", "#7A3EC8", "#0B6E80", "#2F7D32", "#9A5700", "#7D768C", "#A0306E", "#5A5468", "#2457C5", "#B4232C", "#9A5700", "#B0480E", "#2457C5", "#C04A1E", "#7A3EC8", "#8F5B00", "#2457C5", "#2F7D32", "#5A5468" };
+        public static readonly string[] LightTok = { "#16181C", "#7A3EC8", "#0B6E80", "#2F7D32", "#9A5700", "#7D768C", "#A0306E", "#5A5468", "#2457C5", "#B4232C", "#9A5700", "#B0480E", "#2457C5", "#C04A1E", "#7A3EC8", "#8F5B00", "#2457C5", "#2F7D32", "#5A5468" };
         static Brush F(string hex) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); b.Freeze(); return b; }
         static Brush F(byte a, Color c) { var b = new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B)); b.Freeze(); return b; }
         public static void Build()
         {
             bool l = Look.IsLight;
             var acc = (Color)ColorConverter.ConvertFromString(Accent.TextHex);
-            Bg = F(l ? "#FFFFFF" : "#16121C"); Text = F(l ? "#1E1A26" : "#E6E1EF");
-            Gutter = F(l ? "#FFFFFF" : "#16121C"); GutterText = F(l ? "#8F88A0" : "#5E5770"); GutterCur = F(l ? "#1E1A26" : "#CFC8DC");
+            Bg = F(l ? "#FFFFFF" : "#0F1114"); Text = F(l ? "#16181C" : "#ECEEF1");
+            Gutter = F(l ? "#FFFFFF" : "#0F1114"); GutterText = F(l ? "#6B717C" : "#7C838E"); GutterCur = F(l ? "#16181C" : "#C8CCD3");
             CurLine = F(l ? (byte)0x0C : (byte)0x10, l ? Colors.Black : Colors.White);
             Sel = F(l ? (byte)0x45 : (byte)0x55, acc); SelBlur = F(l ? (byte)0x22 : (byte)0x2E, acc);
-            Caret = F(Accent.TextHex); Bookmark = F(Accent.TextHex); Ws = F(l ? "#C6BFD3" : "#4A4258"); Ruler = F(l ? "#ECE8F3" : "#221C2B");
+            Caret = F(Accent.TextHex); Bookmark = F(Accent.TextHex); Ws = F(l ? "#C4C8CE" : "#484C53"); Ruler = F(l ? "#ECEEF0" : "#202327");
             Bracket = F(l ? (byte)0x30 : (byte)0x40, l ? Colors.Black : Colors.White);
             Find = F(l ? "#55F2C14E" : "#55F2C14E"); FindCur = F(l ? "#AAF2C14E" : "#99F2C14E");
-            Pop = F(l ? "#FFFFFF" : "#221C2B"); PopBorder = F(l ? "#DDD7E6" : "#3A3247"); PopShadow = F(l ? "#18000000" : "#50000000"); PopSel = F(l ? (byte)0x2E : (byte)0x40, acc);
-            Added = F(l ? "#2E1E8E4F" : "#336ED28C"); Removed = F(l ? "#2EC2333F" : "#33E05A64"); Changed = F(l ? "#2E7A5CC0" : "#33A98BE0"); Filler = F(l ? "#F1EEF6" : "#1D1825");
+            Pop = F(l ? "#FFFFFF" : "#202327"); PopBorder = F(l ? "#DBDEE2" : "#373B42"); PopShadow = F(l ? "#18000000" : "#50000000"); PopSel = F(l ? (byte)0x2E : (byte)0x40, acc);
+            Added = F(l ? "#2E1E8E4F" : "#336ED28C"); Removed = F(l ? "#2EC2333F" : "#33E05A64"); Changed = F(l ? "#2E7A5CC0" : "#33A98BE0"); Filler = F(l ? "#EFF1F4" : "#1B1E22");
             ChangedWord = F(l ? "#2E7A5CC0" : "#34A98BE0"); ChangedLine = F(l ? "#7A5CC0" : "#C4ACF2");   // v1.6: on top of Changed; the line under the words
-            string[] dark = { "#E6E1EF", "#C69CF4", "#7FD6E8", "#A5D98A", "#F2C46D", "#7C7591", "#E8A0C8", "#B8B2C6", "#82AAFF", "#F28B82", "#F2C46D", "#FFB38A", "#82AAFF", "#FF9E7A", "#C69CF4", "#E6C07B", "#82AAFF", "#A5D98A", "#B8B2C6" };
+            string[] dark = { "#ECEEF1", "#C69CF4", "#7FD6E8", "#A5D98A", "#F2C46D", "#7C7591", "#E8A0C8", "#B8B2C6", "#82AAFF", "#F28B82", "#F2C46D", "#FFB38A", "#82AAFF", "#FF9E7A", "#C69CF4", "#E6C07B", "#82AAFF", "#A5D98A", "#B8B2C6" };
             string[] light = LightTok;
             var src = l ? light : dark;
             for (int i = 0; i < src.Length; i++) Tok[i] = F(src[i]);
@@ -1521,13 +1521,13 @@ namespace HallowNotes
                 if (x < GutterWidth + 2) x = GutterWidth + 2;
                 x = Math.Round(x) + 0.5; y = Math.Round(y) + 0.5;
                 var r = new Rect(x, y, w, h); suggestRect = r; suggestItemH = itemH;
-                dc.DrawRoundedRectangle(EdColors.PopShadow, null, new Rect(x - 1, y + 1, w + 2, h + 3), 8, 8);
-                dc.DrawRoundedRectangle(EdColors.Pop, new Pen(EdColors.PopBorder, 1), r, 7, 7);
+                dc.DrawRoundedRectangle(EdColors.PopShadow, null, new Rect(x - 1, y + 1, w + 2, h + 3), 11, 11);
+                dc.DrawRoundedRectangle(EdColors.Pop, new Pen(EdColors.PopBorder, 1), r, 10, 10);
                 var match = new WordComplete.Matcher(suggestTyped, suggestAsked);
                 for (int i = 0; i < suggest.Count; i++)
                 {
                     double iy = y + padY + i * itemH;
-                    if (i == suggestSel) dc.DrawRoundedRectangle(EdColors.PopSel, null, new Rect(x + 4, iy, w - 8, itemH), 5, 5);
+                    if (i == suggestSel) dc.DrawRoundedRectangle(EdColors.PopSel, null, new Rect(x + 4, iy, w - 8, itemH), 7, 7);
                     var s = suggest[i]; var on = new bool[s.Length]; match.Rank(s, on);
                     double by = Math.Round(iy + (itemH - lineH) / 2 + baseline);
                     for (int k = 0, e; k < s.Length; k = e)   // the letters that were typed, in the accent

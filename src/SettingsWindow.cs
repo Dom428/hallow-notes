@@ -24,7 +24,8 @@ namespace HallowNotes
             Title = "Hallow Notes Settings"; Width = 820; Height = 620; MinWidth = 640; MinHeight = 420; WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Ui.Prepare(this); SetResourceReference(BackgroundProperty, "Bg");
             var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(184) }); g.ColumnDefinitions.Add(new ColumnDefinition());
-            var side = new Border { Child = nav }; side.SetResourceReference(Border.BackgroundProperty, "Chrome");   // v1.1: no line, a calm surface
+            var side = new Border { Child = nav }; side.BorderThickness = new Thickness(0, 0, 1, 0);   // v1.7: a thin line beside the page list
+            side.SetResourceReference(Border.BackgroundProperty, "Chrome"); side.SetResourceReference(Border.BorderBrushProperty, "BarLine");
             g.Children.Add(side);
             var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body, Padding = new Thickness(24, 20, 24, 20) };
             Grid.SetColumn(sv, 1); g.Children.Add(sv);
@@ -40,7 +41,7 @@ namespace HallowNotes
         void Page(string id, string title, string icon, Func<FrameworkElement> build)
         {
             // a plain row (the family button template centres its content)
-            var b = new Border { Margin = new Thickness(0, 0, 0, 2), Padding = new Thickness(12, 8, 10, 8), Tag = id, CornerRadius = new CornerRadius(6), Cursor = System.Windows.Input.Cursors.Hand, Background = Brushes.Transparent };
+            var b = new Border { Margin = new Thickness(0, 0, 0, 2), Padding = new Thickness(12, 8, 10, 8), Tag = id, CornerRadius = new CornerRadius(9), Cursor = System.Windows.Input.Cursors.Hand, Background = Brushes.Transparent };
             b.Child = Icons.WithText(icon, title, 13, Ui.Res("Text"));
             b.MouseLeftButtonUp += (o, e) => Go(id);
             b.MouseEnter += (o, e) => { if ((string)b.Tag != current) b.SetResourceReference(Border.BackgroundProperty, "HoverBg"); };

@@ -278,10 +278,10 @@ namespace HallowNotes
             ghostText = new TextBlock { Text = action, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) };
             ghostText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             sp.Children.Add(ghostName); sp.Children.Add(ghostText);
-            var card = new Border { Child = sp, Padding = new Thickness(14, 9, 14, 10), CornerRadius = new CornerRadius(8), IsHitTestVisible = false };
+            var card = new Border { Child = sp, Padding = new Thickness(14, 9, 14, 10), CornerRadius = new CornerRadius(12), IsHitTestVisible = false };
             card.SetResourceReference(Border.BackgroundProperty, "PanelHi");
             var bar = new Border { Width = 3, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 0, 10, 0) };
-            bar.SetResourceReference(Border.BackgroundProperty, "AccentText");
+            bar.SetResourceReference(Border.BackgroundProperty, "Muted");
             var dp = new DockPanel(); DockPanel.SetDock(bar, Dock.Left); dp.Children.Add(bar); sp.Margin = new Thickness(0); card.Child = dp; dp.Children.Add(sp);
             card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, Opacity = 0.28, ShadowDepth = 2 };
             return card;

@@ -61,17 +61,17 @@ namespace HallowNotes
         public static SolidColorBrush FillBrush { get { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(FillHex)); b.Freeze(); return b; } }
         public static SolidColorBrush FillTextBrush { get { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(FillTextHex)); b.Freeze(); return b; } }
         // Theme.xaml with the accent swapped in (tokens: #FF9E7A fill, #FFC2AA light fill, #F590B9 thin line / caret, #2B0A1A text on a
-        // fill, #FFFFFE hover overlay, #ECE8F3 / #16121D / #FFFFFD slider knob) and in light mode the light palette
+        // fill, #FFFFFE hover overlay, #ECEEF0 / #0F1115 / #FFFFFD slider knob) and in light mode the light palette
         public static string Themed(string xaml)
         {
             var light = Look.IsLight;
             if (light)
                 xaml = xaml.Replace(Own, FillHex).Replace(OwnLight, FillHex).Replace("#2B0A1A", FillTextHex)
-                    .Replace("#ECE8F3", Look.LPanel).Replace("#16121D", "#F590B9").Replace("#FFFFFD", Look.LPanel2)
+                    .Replace("#ECEEF0", Look.LPanel).Replace("#0F1115", "#F590B9").Replace("#FFFFFD", Look.LPanel2)
                     .Replace("<!--light:fader-->", "<Setter Property=\"Foreground\" Value=\"#F590B9\"/>")
                     .Replace("Value=\"0.07\"/><!--light:hover-->", "Value=\"0.10\"/>");
             else
-                xaml = xaml.Replace(Own, Hex).Replace(OwnLight, LightHex).Replace("#ECE8F3", "#ECE8F4").Replace("#16121D", "#16121C").Replace("#FFFFFD", "#FFFFFF");
+                xaml = xaml.Replace(Own, Hex).Replace(OwnLight, LightHex).Replace("#ECEEF0", "#ECEEF1").Replace("#0F1115", "#0F1114").Replace("#FFFFFD", "#FFFFFF");
             xaml = xaml.Replace("#F590B9", TextHex).Replace("#FFFFFE", light ? "#000000" : "#FFFFFF");
             return light ? Look.Swap(xaml, Pal.Map) : xaml;
         }
@@ -82,11 +82,11 @@ namespace HallowNotes
     {
         public static readonly Dictionary<string, string> Map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            { "#16121C", Look.LBg }, { "#1A1522", Look.LPanel }, { "#1C1724", Look.LPanel }, { "#211B2A", Look.LPanel }, { "#241E2E", Look.LPanel },
-            { "#2A2333", Look.LPanel2 }, { "#2E2639", Look.LPanel2 }, { "#3A3248", Look.LBorder }, { "#55496A", "#B4A8CC" }, { "#58566A", "#A39CB2" },
-            { "#5A5268", "#A39CB2" }, { "#CDCAD6", "#FFFFFF" }, { "#6ED28C", Look.LGreen }, { "#ECE8F4", Look.LText }, { "#8F88A0", Look.LMuted },
+            { "#22262D", "#E0E3E8" }, { "#0F1114", Look.LBg }, { "#131518", Look.LPanel }, { "#121417", Look.LPanel }, { "#16191D", Look.LPanel }, { "#1A1D22", Look.LPanel },
+            { "#1E2227", Look.LPanel2 }, { "#1F2329", Look.LPanel2 }, { "#292E35", Look.LBorder }, { "#454C56", "#B4BAC4" }, { "#555B66", "#7D838E" },
+            { "#4A505A", "#7D838E" }, { "#D3D6DB", "#FFFFFF" }, { "#6ED28C", Look.LGreen }, { "#ECEEF1", Look.LText }, { "#8F959F", Look.LMuted },
             { "#A98BE0", Look.LLilac }, { "#C8414B", "#F6D5D8" }, { "#E05A64", Look.LRed }, { "#E0424C", Look.LRed }, { "#E0A030", Look.LAmber }, { "#FFB060", Look.LAmberText },
-            { "#1E1927", Look.LBg }, { "#CFC8DC", "#3D3649" },   // v1.1: the chrome surface, ghost-button text
+            { "#C8CCD3", "#363B44" },   // v1.1: ghost-button text
         };
         public static SolidColorBrush B(string hex) { return new SolidColorBrush((Color)ColorConverter.ConvertFromString(Look.Pick(hex, Map))); }
         public static Color C(string hex) { return (Color)ColorConverter.ConvertFromString(Look.Pick(hex, Map)); }
@@ -189,8 +189,8 @@ namespace HallowNotes
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
             var old = text.Parent as Panel; if (old != null) old.Children.Remove(text);   // a second notice reuses the text block
             var ic = Icons.Make(icon ?? "check", 15, Accent.Brush); ic.Margin = new Thickness(0, 0, 10, 0); ic.VerticalAlignment = VerticalAlignment.Top;
-            sp.Children.Add(ic); sp.Children.Add(text); text.Text = msg; text.Foreground = Pal.B("#ECE8F4");
-            Content = new Border { Background = Pal.Tint(240, "#1C1724"), BorderBrush = Accent.Brush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10, 16, 10), Child = sp };
+            sp.Children.Add(ic); sp.Children.Add(text); text.Text = msg; text.Foreground = Pal.B("#ECEEF1");
+            Content = new Border { Background = Pal.Tint(240, "#121417"), BorderBrush = Accent.Brush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(14, 10, 16, 10), Child = sp };
         }
     }
 
@@ -203,7 +203,7 @@ namespace HallowNotes
         public static TextBlock Label(string text) { return new TextBlock { Text = text.ToUpperInvariant(), FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Res("Muted"), Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap }; }
         public static Button Btn(string label, string tip, Action click) { var b = new Button { Content = label, Style = St("Btn"), ToolTip = tip }; if (click != null) b.Click += (s, e) => click(); return b; }
         public static Button IconBtn(string label, string tip, Action click) { var b = Btn(label, tip ?? label, click); b.Tag = "icon"; b.Padding = new Thickness(9, 7, 9, 7); return b; }
-        public static Border Card(UIElement child) { return new Border { Background = Res("Panel"), CornerRadius = new CornerRadius(10), Padding = new Thickness(18, 14, 18, 16), Margin = new Thickness(0, 0, 0, 12), Child = child }; }   // v1.1: no border
+        public static Border Card(UIElement child) { return new Border { Background = Res("Panel"), CornerRadius = new CornerRadius(16), Padding = new Thickness(18, 14, 18, 16), Margin = new Thickness(0, 0, 0, 12), Child = child }; }   // v1.1: no border
         // v1.1: a ghost button (no fill or line until hovered); "icon" = icon only, from the label (Icons.cs)
         public static Button Ghost(string label, string tip, Action click, bool iconOnly = false) { var b = new Button { Content = label, ToolTip = tip, Focusable = false }; b.SetResourceReference(FrameworkElement.StyleProperty, "Ghost"); if (iconOnly) { b.Tag = "icon"; b.Padding = new Thickness(8); } if (click != null) b.Click += (s, e) => click(); return b; }
         public static CheckBox Switch(string text, bool on, Action<bool> changed)
